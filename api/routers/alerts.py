@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional
@@ -5,6 +7,8 @@ from typing import Optional
 import pandas as pd
 
 import middleware as mw
+from config_utils import set_config
+from alerting.rules import RULES, DEFAULTS, rule_settings, params_for
 
 from ._helpers import _df
 
@@ -23,6 +27,54 @@ def get_alert_history(limit: int = 200, alert_id: Optional[int] = None):
     """Recently fired alerts, newest first."""
     rows = mw.get_alert_history(limit=min(max(limit, 1), 1000), alert_id=alert_id)
     return _df(pd.DataFrame(rows))
+
+@router.get("/alerts/rules")
+def get_rules():
+    """Automatic alert rules: current settings plus what each rule is for."""
+    meta = {k: {"intent": v["intent"], "scope": list(v["scope"]), "note": v["note"]} for k, v in RULES.items()}
+    meta["market_day"] = {"intent": "market", "scope": ["portfolio"],
+                          "note": "One message when most holdings move together"}
+    return {"rules": rule_settings(), "meta": meta}
+
+
+class RulesUpdate(BaseModel):
+    rules: dict
+
+
+@router.put("/alerts/rules")
+def update_rules(body: RulesUpdate):
+    current = rule_settings()
+    for rule, values in body.rules.items():
+        if rule not in DEFAULTS or not isinstance(values, dict):
+            raise HTTPException(422, f"Unknown rule '{rule}'")
+        current[rule].update({k: v for k, v in values.items() if k in DEFAULTS[rule] or k == "push"})
+    for rule in RULES:
+        try:
+            checked = mw.validate_alert_params(rule, params_for(rule, current))
+        except ValueError as e:
+            raise HTTPException(422, f"{rule}: {e}")
+        current[rule].update({k: checked[k] for k in RULES[rule]["params"]})
+    md = current["market_day"]
+    for key, lo, hi in (("breadth", 50, 100), ("min_move", 0.1, 20)):
+        try:
+            md[key] = float(md[key])
+        except (TypeError, ValueError):
+            raise HTTPException(422, f"market_day: '{key}' must be a number")
+        if not lo <= md[key] <= hi:
+            raise HTTPException(422, f"market_day: '{key}' must be between {lo:g} and {hi:g}")
+    for rule, values in current.items():
+        for flag in ("enabled", "push", "holdings", "watchlist"):
+            if flag in values or flag == "enabled":
+                values[flag] = bool(values.get(flag, True))
+    set_config("auto_rules", current)
+    try:
+        # apply now instead of on the worker's next run (weekdays only)
+        from alerting.maintenance import maintain_alerts
+        maintain_alerts()
+    except Exception:
+        logging.exception("Applying automatic alert rules failed; the worker will retry")
+    return {"rules": current}
+
 
 def _validated(alert_type: str, params: dict) -> dict:
     try:

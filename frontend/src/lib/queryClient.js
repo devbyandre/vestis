@@ -42,6 +42,7 @@ export const qk = {
   news: (scope, days, symbol) => ['news', scope, days, symbol],
   alerts: () => ['alerts'],
   alertHistory: () => ['alerts', 'history'],
+  alertRules: () => ['alerts', 'rules'],
   kpis: (ids) => ['planning', 'kpis', ids],
   taxSales: (ids, target) => ['planning', 'tax-sales', ids, target],
   settings: () => ['settings'],

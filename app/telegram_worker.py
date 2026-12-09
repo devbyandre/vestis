@@ -12,6 +12,7 @@ import telegram_client as tg
 from alerting.digest import send_digest
 from alerting.engine import run_immediate
 from alerting.maintenance import maintain_alerts
+from alerting.market_day import send_market_day
 from alerting.news_updates import send_news_alerts
 from alerting.messages import vestis_link
 
@@ -49,6 +50,10 @@ def main():
         maintain_alerts()
         notify = make_notifier(args.token, args.chat)
         if notify:
+            try:
+                send_market_day(notify)
+            except Exception:
+                logging.exception("Market-day check failed")
             run_immediate(notify)
             try:
                 send_news_alerts(notify)

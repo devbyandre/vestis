@@ -80,6 +80,9 @@ def apply_schema(conn):
             trailingPE           REAL,
             forwardPE            REAL,
             trailingEps          REAL,
+            exDividendDate       DATETIME,
+            dividendDate         DATETIME,
+            lastDividendValue    REAL,
             earningsTimestamp    DATETIME,
             dividendRate         REAL,
             dividendYield        REAL,
@@ -298,7 +301,7 @@ def api_client(db_path, monkeypatch):
     """
     _patch_config_and_env(db_path, monkeypatch)
 
-    _pop_package_modules("routers", "db_utils", "middleware")
+    _pop_package_modules("routers", "db_utils", "middleware", "alerting")
     for mod in ("api_main", "data_fetcher"):
         sys.modules.pop(mod, None)
 

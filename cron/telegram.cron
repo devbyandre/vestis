@@ -10,3 +10,7 @@
 # Daily digest at 17:00 UTC
 # min   hour    day  month  weekday   command
   0    17      *    *      1-5       PYTHONPATH=/app python /app/telegram_worker.py --digest daily 2>&1 | tee -a /var/log/telegram_worker.log
+
+# Weekly digest Saturday 08:00 UTC
+# min   hour    day  month  weekday   command
+  0     8       *    *      6         PYTHONPATH=/app python /app/telegram_worker.py --digest weekly 2>&1 | tee -a /var/log/telegram_worker.log

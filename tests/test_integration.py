@@ -410,41 +410,113 @@ class TestWatchlist:
         assert "NVDA" in db.get_watchlist()["symbol"].tolist()
 
 
-class TestAlertHoldingsInterdependency:
-    def _seed_price(self, db_path, sec_id, date, price):
-        seed(db_path,
-             "INSERT INTO prices (security_id, date, open, high, low, close, adj_close, volume) "
-             "VALUES (?, ?, ?, ?, ?, ?, ?, 1000)",
-             (sec_id, date, price, price, price, price, price))
+class TestAutomaticRules:
+    """maintain_alerts keeps one row per rule and security, and leaves muted rows alone."""
 
-    def test_maintain_alerts_deactivates_alerts_for_sold_positions(
-        self, mw, alerting, db_path, monkeypatch
-    ):
-        held_sec_id = seed_security(db_path, "MSFT")
-        self._seed_price(db_path, held_sec_id, "2023-01-01", 300.0)
+    def _seed_price(self, db_path, sec_id, price=300.0):
+        seed(db_path, "INSERT INTO prices (security_id, date, open, high, low, close, adj_close, volume) "
+                      "VALUES (?, '2023-01-01', ?, ?, ?, ?, ?, 1000)", (sec_id, price, price, price, price, price))
+
+    def _setup(self, mw, alerting, monkeypatch, watch=(), rules=None):
+        cfg = {"auto_rules": rules or {}}
+        monkeypatch.setattr(alerting.rules, "get_config", lambda k: cfg.get(k))
+        monkeypatch.setattr(mw, "get_watchlist_symbols", lambda: list(watch))
+        return cfg
+
+    def _autos(self, mw):
+        df = mw.get_all_alerts_for_ui()
+        return df[df["auto_managed"] == 1].set_index(["security_id", "alert_type"])
+
+    def test_rules_follow_holdings_and_watchlist(self, mw, alerting, db_path, monkeypatch):
+        held = seed_security(db_path, "MSFT")
+        self._seed_price(db_path, held)
         mw.add_transaction(1, "MSFT", "2023-01-01", "buy", 10, 300.0, 0.0)
-
-        sold_sec_id = seed_security(db_path, "TSLA")
-        self._seed_price(db_path, sold_sec_id, "2023-01-01", 200.0)
+        sold = seed_security(db_path, "TSLA")
+        self._seed_price(db_path, sold)
         mw.add_transaction(1, "TSLA", "2023-01-01", "buy", 5, 200.0, 0.0)
         mw.add_transaction(1, "TSLA", "2023-06-01", "sell", 5, 250.0, 0.0)
-
-        held_alert_id = mw.create_alert(
-            held_sec_id, "price", {"threshold": 250, "direction": "below"}, automatic=True
-        )
-        sold_alert_id = mw.create_alert(
-            sold_sec_id, "price", {"threshold": 180, "direction": "below"}, automatic=True
-        )
-
-        # Only exercising the stale-alert cleanup step here — avoid real
-        # network calls in the per-holding alert-refresh loop that follows.
-        monkeypatch.setattr(mw, "fetch_symbol_data", lambda symbol: {})
+        watched = seed_security(db_path, "ASML")
+        self._seed_price(db_path, watched)
+        self._setup(mw, alerting, monkeypatch, watch=["ASML"])
 
         alerting.maintenance.maintain_alerts()
+        autos = self._autos(mw)
+        assert {t for (sid, t) in autos.index if sid == held} == set(alerting.rules.RULE_TYPES)
+        assert {t for (sid, t) in autos.index if sid == watched} == {"buy_setup", "earnings_soon"}
+        assert not any(sid == sold for sid, _ in autos.index)
+        assert (autos["active"].astype(int) == 1).all()
 
+        # sold → switched off (and marked); bought back → on again, same rows
+        mw.add_transaction(1, "MSFT", "2023-07-01", "sell", 10, 320.0, 0.0)
+        alerting.maintenance.maintain_alerts()
+        autos2 = self._autos(mw)
+        assert (autos2.loc[held, "active"].astype(int) == 0).all()
+        assert all('"auto_off"' in s for s in autos2.loc[held, "state"])
+        mw.add_transaction(1, "MSFT", "2023-08-01", "buy", 1, 310.0, 0.0)
+        alerting.maintenance.maintain_alerts()
+        autos3 = self._autos(mw)
+        assert (autos3.loc[held, "active"].astype(int) == 1).all()
+        assert set(autos3.loc[held, "id"]) == set(autos.loc[held, "id"])
+
+    def test_muted_rule_stays_muted_and_stays_automatic(self, mw, alerting, db_path, monkeypatch):
+        held = seed_security(db_path, "MSFT")
+        self._seed_price(db_path, held)
+        mw.add_transaction(1, "MSFT", "2023-01-01", "buy", 10, 300.0, 0.0)
+        self._setup(mw, alerting, monkeypatch)
+        alerting.maintenance.maintain_alerts()
+        aid = int(self._autos(mw).loc[(held, "peak_break"), "id"])
+        mw.edit_alert(aid, active=False)                       # what the UI toggle does
+        alerting.maintenance.maintain_alerts()
+        row = mw.get_all_alerts_for_ui().set_index("id").loc[aid]
+        assert int(row["active"]) == 0 and int(row["auto_managed"]) == 1
+        assert len(self._autos(mw).loc[held]) == len(alerting.rules.RULE_TYPES)      # no fresh twin
+
+    def test_disabling_a_rule_switches_its_rows_off_and_back_on(self, mw, alerting, db_path, monkeypatch):
+        held = seed_security(db_path, "MSFT")
+        self._seed_price(db_path, held)
+        mw.add_transaction(1, "MSFT", "2023-01-01", "buy", 10, 300.0, 0.0)
+        cfg = self._setup(mw, alerting, monkeypatch)
+        alerting.maintenance.maintain_alerts()
+        cfg["auto_rules"] = {"decline_streak": {"enabled": False}, "unusual_move": {"k": 3}}
+        alerting.maintenance.maintain_alerts()
+        autos = self._autos(mw)
+        assert int(autos.loc[(held, "decline_streak"), "active"]) == 0
+        assert '"rule_off"' in autos.loc[(held, "decline_streak"), "state"]
+        assert json.loads(autos.loc[(held, "unusual_move"), "params"])["k"] == 3
+        cfg["auto_rules"] = {}
+        alerting.maintenance.maintain_alerts()
+        assert int(self._autos(mw).loc[(held, "decline_streak"), "active"]) == 1
+
+    def test_older_automatic_alerts_are_retired_not_deleted(self, mw, alerting, db, db_path, monkeypatch):
+        sec = seed_security(db_path, "NOVO-B.CO")
+        self._seed_price(db_path, sec)
+        mw.add_transaction(1, "NOVO-B.CO", "2023-01-01", "buy", 10, 300.0, 0.0)
+        old = [mw.create_alert(sec, t, p, automatic=True) for t, p in (
+            ("price", {"threshold": 280, "direction": "below"}), ("pct_change", {"pct": 5, "days": 1}),
+            ("ma_crossover", {"short": 20, "long": 50}))]
+        earnings = mw.create_alert(sec, "earnings_soon", {"days": 3}, note="Earnings in 3 days",
+                                   notify_mode="digest_daily", automatic=True)
+        db.log_alert_trigger(old[0], {"note": "immediate"})
+        manual = mw.create_alert(sec, "price", {"threshold": 20, "direction": "below"})
+        self._setup(mw, alerting, monkeypatch)
+        alerting.maintenance.maintain_alerts()
         alerts = mw.get_all_alerts_for_ui().set_index("id")
-        assert int(alerts.loc[held_alert_id, "active"]) == 1
-        assert int(alerts.loc[sold_alert_id, "active"]) == 0
+        assert all(int(alerts.loc[a, "active"]) == 0 and '"retired"' in alerts.loc[a, "state"] for a in old)
+        assert int(alerts.loc[manual, "active"]) == 1          # user-created alerts are never touched
+        assert len(mw.get_alert_history(alert_id=old[0])) == 1
+        # the old earnings reminder is taken over by the earnings rule: pushed, 1 day ahead
+        assert int(alerts.loc[earnings, "active"]) == 1 and alerts.loc[earnings, "notify_mode"] == "immediate"
+        assert json.loads(alerts.loc[earnings, "params"]) == {"days": 1}
+
+    def test_a_rule_can_go_to_the_digest_instead(self, mw, alerting, db_path, monkeypatch):
+        held = seed_security(db_path, "MSFT")
+        self._seed_price(db_path, held)
+        mw.add_transaction(1, "MSFT", "2023-01-01", "buy", 10, 300.0, 0.0)
+        self._setup(mw, alerting, monkeypatch, rules={"dividend_soon": {"push": False}})
+        alerting.maintenance.maintain_alerts()
+        autos = self._autos(mw)
+        assert autos.loc[(held, "dividend_soon"), "notify_mode"] == "digest_daily"
+        assert autos.loc[(held, "unusual_move"), "notify_mode"] == "immediate"
 
 
 class TestDedupeAutoAlerts:
@@ -483,15 +555,3 @@ class TestDedupeAutoAlerts:
         assert int(alerts.iloc[0]["active"]) == 0
 
 
-class TestLegacyDipAlerts:
-    def test_maintenance_switches_off_legacy_price_dip_alerts_only(self, mw, alerting, db_path, monkeypatch):
-        sec = seed_security(db_path, "NOVO-B.CO")
-        legacy = mw.create_alert(sec, "price", {"threshold": 326.75, "direction": "below"},
-                                 note="Price dip - potential buy", automatic=True)
-        manual = mw.create_alert(sec, "price", {"threshold": 20, "direction": "below"},
-                                 note="Price dip - potential buy")
-        monkeypatch.setattr(mw, "fetch_symbol_data", lambda symbol: {})
-        alerting.maintenance.maintain_alerts()
-        alerts = mw.get_all_alerts_for_ui().set_index("id")
-        assert int(alerts.loc[legacy, "active"]) == 0
-        assert int(alerts.loc[manual, "active"]) == 1      # user-created alerts are never touched

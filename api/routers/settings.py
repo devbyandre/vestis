@@ -19,7 +19,8 @@ def get_settings():
 
 # Written by the workers, not by people; the Settings page sends back what it
 # loaded, which would roll these back to a stale value.
-_RUNTIME_KEYS = ("news_alert_state", "news_alerts_sent_until", "last_held_flush", "prices_unadjusted")
+_RUNTIME_KEYS = ("news_alert_state", "news_alerts_sent_until", "last_held_flush", "prices_unadjusted",
+                 "last_market_day", "auto_rules")   # auto_rules: edited on the Alerts page
 _RUNTIME_PREFIXES = ("last_digest_sent_",)
 
 

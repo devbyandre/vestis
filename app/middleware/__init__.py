@@ -15,7 +15,7 @@ import db_utils as db
 
 from .alert_params import validate_alert_params, ALERT_TYPES
 
-from .security_cache import get_security_cache_row, earnings_date
+from .security_cache import get_security_cache_row, earnings_date, cache_date
 
 from .indicators import (
     sma,
@@ -89,6 +89,8 @@ from .alerts import (
     fetch_symbol_data,
     evaluate_alert,
     save_alert_state,
+    holding_moves,
+    position,
 )
 
 from .holdings import (

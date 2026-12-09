@@ -75,6 +75,9 @@ DDL_STATEMENTS = [
         trailingPE         REAL,
         forwardPE          REAL,
         trailingEps        REAL,
+        exDividendDate     DATETIME,
+        dividendDate       DATETIME,
+        lastDividendValue  REAL,
         earningsTimestamp  DATETIME,
         dividendRate       REAL,
         dividendYield      REAL,
@@ -371,6 +374,21 @@ def init_db():
                     conn.execute(text("ALTER TABLE securities_cache ADD COLUMN financialCurrency TEXT"))
     except Exception as exc:
         logging.warning(f"securities_cache.financialCurrency migration skipped: {exc}")
+
+    # Migration: upcoming dividend dates and the last dividend per share, for
+    # dividend alerts and the digest calendar. Adds empty columns only; the
+    # next fundamentals refresh fills them from the same Yahoo response.
+    for col, typ in (("exDividendDate", "TEXT"), ("dividendDate", "TEXT"), ("lastDividendValue", "REAL")):
+        try:
+            with engine.begin() as conn:
+                if is_postgres:
+                    conn.execute(text(f"ALTER TABLE securities_cache ADD COLUMN IF NOT EXISTS {col} {typ}"))
+                else:
+                    cols = [r[1].lower() for r in conn.execute(text("PRAGMA table_info(securities_cache)"))]
+                    if col.lower() not in cols:
+                        conn.execute(text(f"ALTER TABLE securities_cache ADD COLUMN {col} {typ}"))
+        except Exception as exc:
+            logging.warning(f"securities_cache.{col} migration skipped: {exc}")
 
     # Migration: news abstracts (headline + abstract sentiment). Adds empty columns only.
     for table in ("news", "market_news"):

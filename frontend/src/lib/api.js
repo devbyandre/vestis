@@ -111,6 +111,8 @@ export const alertsApi = {
   create: (alert) => post('/alerts', alert),
   edit: (id, data) => put(`/alerts/${id}`, data),
   delete: (id) => del(`/alerts/${id}`),
+  rules: () => get('/alerts/rules'),
+  updateRules: (rules) => put('/alerts/rules', { rules }),
 }
 
 // ── Planning ──────────────────────────────────────────────────────────────────

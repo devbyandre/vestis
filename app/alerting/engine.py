@@ -11,9 +11,26 @@ import pandas as pd
 import middleware as mw
 from config_utils import get_config, set_config
 from .messages import md, vestis_link, describe_alert
+from .news_updates import likely_causes, mark_shown
 from .quiet_hours import quiet_hours_active
 
 Notify = Callable[[str, Optional[tuple]], bool]
+
+# Alerts about a price move: their message says which news may explain it.
+MOVE_TYPES = {"price", "pct_change", "unusual_move", "decline_streak", "peak_break",
+              "breakeven", "52w", "volume_spike", "ma_crossover", "buy_setup", "rsi", "mos"}
+
+
+def cause_lines(security_id) -> tuple:
+    """'Likely related' news block for an alert message: (lines, event keys)."""
+    try:
+        lines, keys = likely_causes(int(security_id))
+    except Exception:
+        logging.exception("Could not look up news for security %s", security_id)
+        return [], set()
+    if not lines:
+        return ["", "📰 _No company news in the last 36 h — likely a market or sector move._"], set()
+    return ["", "📰 *Likely related:*"] + lines, keys
 
 
 def run_immediate(notify: Notify) -> None:
@@ -93,7 +110,12 @@ def run_immediate(notify: Notify) -> None:
         if sec_name:
             label += f" ({md(sec_name)})"
         header = f"⚡ *Alert* — {label}"
-        body = "\n".join([header] + [l for _, l, _ in fired_lines])
+        lines = [header] + [l for _, l, _ in fired_lines]
+        news_keys = set()
+        if any(al.get("alert_type") in MOVE_TYPES for _, _, al in fired_lines):
+            cause, news_keys = cause_lines(group["security_id"].iloc[0])
+            lines += cause
+        body = "\n".join(lines)
         body += f"\n\n_{now.strftime('%Y-%m-%d %H:%M UTC')}_"
         link = vestis_link(f"🔎 Open {symbol} in Vestis", tab="technical", symbol=symbol)
         if notify(body, link):
@@ -101,6 +123,9 @@ def run_immediate(notify: Notify) -> None:
                 mw.log_trigger(alert_id, log_payload(al, "immediate"))
                 mw.save_alert_state(al)
             fired_count += len(fired_lines)
+            if news_keys:
+                # the news alert shouldn't repeat what this message already said
+                mark_shown(int(group["security_id"].iloc[0]), news_keys)
     logging.info("Immediate run complete — %d alerts sent, %d logged for digest, %d held",
                  fired_count, digest_count, held_count)
 

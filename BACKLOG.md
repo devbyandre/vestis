@@ -26,14 +26,15 @@ history of why they were proposed.
   scheduled buys distinctly from historical transactions. Needs a small
   backend scheduling table + cron entry; UI is the smaller half of this.
 
-- **More event-based alert types (M)** — user asked for "more event
-  notifications" as a backlog item. Current alert types (`price`, `rsi`,
-  `ma_crossover`, `52w`, `volume_spike`, `pct_change`, `earnings_soon`,
-  `mos`) already cover a lot. Candidates worth discussing: dividend
-  ex-date/payment reminders, analyst rating changes, insider transaction
-  filings, new 52-week volume record (distinct from price), portfolio-level
-  alerts (e.g. "portfolio drawdown exceeds X%") rather than only
-  security-level ones.
+- **More event-based alert types (M)** — the smarter-alerts rework (Dec 2026)
+  added volatility-scaled rules (`unusual_move`, `decline_streak`,
+  `peak_break`, `breakeven`, `buy_setup`) and a market-wide-day message.
+  Earnings (holdings + watchlist) and ex-dividend reminders are automatic
+  rules too, and the digest has a calendar of both.
+  Still open: analyst rating changes,
+  insider filings, portfolio drawdown from peak, position weight above target,
+  and 👍/👎 feedback buttons on Telegram alerts to measure which rules earn
+  their keep (needs the bot to receive callbacks).
 
 ## 2. Alerts UX polish
 

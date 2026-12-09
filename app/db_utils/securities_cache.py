@@ -16,6 +16,7 @@ def store_security_cache(security_id: int, info: dict) -> None:
         "returnOnAssets", "returnOnEquity", "totalRevenue", "revenuePerShare", "grossProfits",
         "ebitda", "totalCash", "totalDebt", "currentRatio", "bookValue", "operatingCashflow",
         "freeCashflow", "sharesOutstanding", "currency", "financialCurrency",
+        "exDividendDate", "dividendDate", "lastDividendValue",
     ]
     numeric_keys = [
         "regularMarketPrice", "fiftyTwoWeekHigh", "fiftyTwoWeekLow", "volume", "averageVolume",
@@ -23,7 +24,7 @@ def store_security_cache(security_id: int, info: dict) -> None:
         "dividendYield", "enterpriseValue", "profitMargins", "operatingMargins",
         "returnOnAssets", "returnOnEquity", "totalRevenue", "revenuePerShare", "grossProfits",
         "ebitda", "totalCash", "totalDebt", "currentRatio", "bookValue",
-        "operatingCashflow", "freeCashflow", "sharesOutstanding",
+        "operatingCashflow", "freeCashflow", "sharesOutstanding", "lastDividendValue",
     ]
 
     info = dict(info)
@@ -45,7 +46,7 @@ def store_security_cache(security_id: int, info: dict) -> None:
                 v = float(v) if v is not None else None
             except (TypeError, ValueError):
                 v = None
-        elif k == "earningsTimestamp":
+        elif k in ("earningsTimestamp", "exDividendDate", "dividendDate"):
             try:
                 if v is not None:
                     v = pd.Timestamp(int(v), unit="s", tz="UTC").isoformat()
@@ -159,11 +160,13 @@ _KPI_KEYS = [
     "returnOnAssets", "returnOnEquity", "totalRevenue", "revenuePerShare", "grossProfits",
     "ebitda", "totalCash", "totalDebt", "currentRatio", "bookValue",
     "operatingCashflow", "freeCashflow", "sharesOutstanding", "financialCurrency",
+    "exDividendDate", "dividendDate", "lastDividendValue",
 ]
 # Quote-based figures are in the trading currency; figures from the company's
 # reports are in its reporting currency (Yahoo's financialCurrency) — for TSM
 # that's USD vs TWD. Yahoo's enterpriseValue is in the reporting currency too.
-_PRICE_FIELDS = ["regularMarketPrice", "fiftyTwoWeekHigh", "fiftyTwoWeekLow", "marketCap", "dividendRate"]
+_PRICE_FIELDS = ["regularMarketPrice", "fiftyTwoWeekHigh", "fiftyTwoWeekLow", "marketCap", "dividendRate",
+                 "lastDividendValue"]
 _REPORT_FIELDS = [
     "enterpriseValue", "totalRevenue", "grossProfits", "ebitda",
     "totalCash", "totalDebt", "operatingCashflow", "freeCashflow",

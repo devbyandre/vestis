@@ -73,19 +73,9 @@ export default function TabSettings() {
         <label className="flex items-center gap-2 cursor-pointer text-sm text-gray-300">
           <input type="checkbox" checked={!!form.news_alerts} onChange={e => set('news_alerts')(e.target.checked)}
             className="rounded border-surface-3 bg-surface-2" />
-          Send urgent news about my holdings to Telegram as it arrives
+          Send critical company news about my holdings to Telegram as it arrives
         </label>
-        {form.news_alerts && (
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Max urgent messages per day" type="number" value={form.news_alert_daily_max ?? 3}
-              onChange={set('news_alert_daily_max')}
-              hint="Profit warnings, takeovers, fraud, insolvency and trading halts are always sent." />
-            <Field label="Negative headline strength (0–1)" type="number" value={form.news_alert_threshold ?? 0.5}
-              onChange={set('news_alert_threshold')}
-              hint="A holding also counts as urgent when 3 sources carry headlines at least this negative within 6 h." />
-          </div>
-        )}
-        <p className="text-xs text-gray-600">Urgent means a reported event (profit warning, guidance change, earnings beat or miss, takeover, fraud, insolvency, trading halt, dividend cut, management exit) or broad negative coverage. Each holding is sent at most once a day per reason, everything arriving in one run comes as one message, and quiet hours apply. All other news goes into the daily digest, grouped by holding with a verdict (critical, negative, mixed, positive), the mix of positive/negative/neutral headlines and the strongest ones.</p>
+        <p className="text-xs text-gray-600">Critical means a profit warning, insolvency, fraud allegation, trading halt or takeover about the holding itself — at most once a day per event, and not again if it already came with a price alert. Other news isn't pushed on its own: price alerts carry the headlines that may explain the move, and the daily digest lists only material events (earnings, guidance, dividend cuts, management exits, …) and negative coverage from several sources. Everything else is in the News tab.</p>
       </Section>
 
       <Section title="Telegram">
