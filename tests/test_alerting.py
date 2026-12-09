@@ -31,6 +31,66 @@ class TestDigest:
         assert cfg == {}
 
 
+    def _snapshot(self, mw, monkeypatch, moves):
+        snap = pd.DataFrame([{"security_id": 1, "symbol": "SAP.DE", "name": "SAP", "market_value": 1200.0,
+                              "cost_basis": 1000.0}, {"security_id": 2, "symbol": "VNA.DE", "name": "Vonovia",
+                                                      "market_value": 800.0, "cost_basis": 1000.0}])
+        monkeypatch.setattr(mw, "get_latest_holdings_snapshot", lambda aggregate=True: snap)
+        monkeypatch.setattr(mw, "holding_moves", lambda k=2.0: moves)
+        monkeypatch.setattr(mw, "get_security_cache_row", lambda sid: {})
+
+    def _send(self, alerting, monkeypatch, freq):
+        cfg, sent = {}, []
+        monkeypatch.setattr(alerting.digest, "get_config", lambda k: cfg.get(k))
+        monkeypatch.setattr(alerting.digest, "set_config", lambda k, v: cfg.__setitem__(k, v))
+        monkeypatch.setattr(alerting.digest, "news_digest_lines", lambda since: [])
+        alerting.digest.send_digest(lambda text, link=None: sent.append(text) or True, freq)
+        return sent[0]
+
+    def test_daily_digest_on_a_quiet_day_is_short(self, mw, alerting, monkeypatch):
+        d = pd.Timestamp("2026-12-08")
+        self._snapshot(mw, monkeypatch, [
+            {"security_id": 1, "symbol": "SAP.DE", "value": 1200.0, "change": 0.004, "market": 0.0, "z": 0.3,
+             "unusual": False, "date": d}])
+        text = self._send(alerting, monkeypatch, "daily")
+        assert "Quiet day" in text and "since purchase" not in text and "€2,000" in text
+
+    def test_daily_digest_lists_unusual_moves_and_weekly_the_performers(self, mw, alerting, monkeypatch):
+        d = pd.Timestamp("2026-12-08")
+        self._snapshot(mw, monkeypatch, [
+            {"security_id": 2, "symbol": "VNA.DE", "value": 800.0, "change": -0.06, "market": -0.005, "z": -3.4,
+             "unusual": True, "date": d}])
+        monkeypatch.setattr(alerting.digest, "likely_causes", lambda sid, limit=1: (["     • 📉 Vonovia cuts outlook"], set()))
+        text = self._send(alerting, monkeypatch, "daily")
+        assert "Unusual moves today" in text and "*Vonovia* -6.0% (3.4× its usual move" in text
+        assert "Vonovia cuts outlook" in text
+        weekly = self._send(alerting, monkeypatch, "weekly")
+        assert "Best since purchase" in weekly and "Unusual moves" not in weekly
+
+
+    def test_calendar_has_earnings_for_watchlist_and_dividends_for_holdings(self, mw, alerting, monkeypatch):
+        today = pd.Timestamp.utcnow().tz_localize(None).normalize()
+        self._snapshot(mw, monkeypatch, [])
+        caches = {
+            1: {"earningsTimestamp": (today + pd.Timedelta(days=1, hours=13)).isoformat(),
+                "exDividendDate": today.isoformat(), "lastDividendValue": 2.0},
+            2: {"dividendDate": (today + pd.Timedelta(days=5)).isoformat(), "lastDividendValue": 1.0},
+            9: {"shortName": "ASML", "earningsTimestamp": (today + pd.Timedelta(hours=20)).isoformat()},
+        }
+        monkeypatch.setattr(mw, "get_security_cache_row", lambda sid: caches.get(int(sid), {}))
+        monkeypatch.setattr(mw, "get_watchlist_symbols", lambda: ["ASML.AS"])
+        monkeypatch.setattr(mw, "get_security", lambda s: {"id": 9})
+        lines = alerting.digest._calendar_lines(mw.get_latest_holdings_snapshot().assign(quantity=[10, 4]), today, 1)
+        text = "\n".join(lines)
+        assert lines[0] == "📅 *Coming up:*"
+        assert "SAP: ex-dividend today (≈ €20.00)" in text and "SAP: earnings tomorrow" in text
+        assert "ASML 👀: earnings today" in text
+        assert "Vonovia" not in text                                   # paid in 5 days: weekly only
+        week = "\n".join(alerting.digest._calendar_lines(
+            mw.get_latest_holdings_snapshot().assign(quantity=[10, 4]), today, 7))
+        assert "Vonovia: dividend paid" in week and "(≈ €4.00)" in week
+
+
 class TestWorkerEntryPoint:
     def test_notifier_is_none_without_credentials(self, mw, alerting, monkeypatch):
         monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
@@ -83,7 +143,7 @@ class TestSecurityCacheRow:
         aid = mw.create_alert(sec_id, "earnings_soon", {"days": 3})
         alert = {**mw.get_alerts().set_index("id").loc[aid].to_dict(), "id": aid}
         assert mw.evaluate_alert(alert) is True
-        assert "earnings on" in alert["_detail"]
+        assert "earnings " in alert["_detail"] and "on your watchlist" in alert["_detail"]
         mw.save_alert_state(alert)
         again = {**mw.get_alerts().set_index("id").loc[aid].to_dict(), "id": aid}
         assert mw.evaluate_alert(again) is False
@@ -116,68 +176,51 @@ class TestNewsUpdates:
         held, nu = self._setup(mw, alerting, db_path, monkeypatch, cfg)
         assert nu.send_news_alerts(lambda t, l=None: sent.append(t) or True) == 0 and not sent
 
-    def test_sends_urgent_events_once_and_not_merely_strong_words(self, mw, alerting, db_path, monkeypatch):
+    def test_sends_critical_events_once_and_nothing_else(self, mw, alerting, db_path, monkeypatch):
         cfg, sent = {"news_alerts": True}, []
         held, nu = self._setup(mw, alerting, db_path, monkeypatch, cfg)
         notify = lambda t, l=None: sent.append(t) or True
-        self._store(mw, held, [("old", "Allianz record profit", 0.9)], "2026-10-05T07:00:00")
+        self._store(mw, held, [("old", "Allianz issues profit warning", -0.6)], "2026-10-05T07:00:00")
         nu.send_news_alerts(notify, now=pd.Timestamp("2026-10-05T07:30:00"))    # first run: no backlog
         assert not sent and cfg["news_alerts_sent_until"] == "2026-10-05T07:30:00"
 
-        self._store(mw, held, [("a", "Allianz beats estimates", 0.8), ("b", "Allianz shares jump in rally", 0.8),
-                               ("c", "Allianz board meets", 0.0)], "2026-10-05T08:15:00")
-        assert nu.send_news_alerts(notify, now=pd.Timestamp("2026-10-05T08:20:00")) == 1
-        assert "🟢 *Allianz* (ALV.DE) — earnings beat" in sent[0]
-        assert "Allianz beats estimates" in sent[0] and "jump" not in sent[0] and "board meets" not in sent[0]
-        assert "waits for the daily digest" in sent[0]
-        assert nu.send_news_alerts(notify, now=pd.Timestamp("2026-10-05T08:25:00")) == 0 and len(sent) == 1
+        # an earnings beat or a strongly worded headline is not critical: it goes with price alerts / the digest
+        self._store(mw, held, [("a", "Allianz beats estimates", 0.8), ("b", "Allianz shares plunge", -0.8)],
+                    "2026-10-05T08:15:00")
+        assert nu.send_news_alerts(notify, now=pd.Timestamp("2026-10-05T08:20:00")) == 0 and not sent
+        assert cfg["news_alerts_sent_until"] == "2026-10-05T08:15:00"
+
+        self._store(mw, held, [("c", "Allianz issues profit warning", -0.6)], "2026-10-05T09:15:00")
+        assert nu.send_news_alerts(notify, now=pd.Timestamp("2026-10-05T09:20:00")) == 1
+        assert "🔴 *Allianz* (ALV.DE) — profit warning" in sent[0] and "beats" not in sent[0]
 
         # the same event reported again later the same day is not sent again
-        self._store(mw, held, [("d", "Allianz tops analyst profit expectations", 0.6)], "2026-10-05T10:15:00")
+        self._store(mw, held, [("d", "Allianz warns on lower profits", -0.6)], "2026-10-05T10:15:00")
         assert nu.send_news_alerts(notify, now=pd.Timestamp("2026-10-05T10:20:00")) == 0 and len(sent) == 1
-        assert cfg["news_alerts_sent_until"] == "2026-10-05T10:15:00"
 
-    def test_strongly_worded_headline_alone_waits_for_the_digest(self, mw, alerting, db_path, monkeypatch):
+    def test_event_already_sent_with_a_price_alert_is_not_repeated(self, mw, alerting, db_path, monkeypatch):
         cfg, sent = {"news_alerts": True, "news_alerts_sent_until": "2026-10-05T00:00:00"}, []
         held, nu = self._setup(mw, alerting, db_path, monkeypatch, cfg)
-        self._store(mw, held, [("a", "Allianz shares plunge", -0.8), ("b", "Allianz, BASF, Siemens miss estimates", -0.6),
+        now = pd.Timestamp("2026-10-05T09:00:00")
+        self._store(mw, held, [("a", "Allianz issues profit warning", -0.6)], "2026-10-05T08:15:00")
+        nu.mark_shown(held, {"profit_warning"}, now=now)
+        assert nu.send_news_alerts(lambda t, l=None: sent.append(t) or True, now=now) == 0 and not sent
+
+    def test_roundups_partners_and_questions_are_not_events(self, mw, alerting, db_path, monkeypatch):
+        cfg, sent = {"news_alerts": True, "news_alerts_sent_until": "2026-10-05T00:00:00"}, []
+        held, nu = self._setup(mw, alerting, db_path, monkeypatch, cfg)
+        self._store(mw, held, [("b", "Allianz, BASF, Siemens issue profit warnings", -0.6),
                                ("c", "Is a takeover coming for Allianz?", 0.0),
-                               ("d", "Allianz partner Munich Re misses estimates", -0.5),
-                               ("e", "Fed cuts outlook for growth", -0.5)], "2026-10-05T08:15:00")
+                               ("d", "Allianz partner Munich Re issues profit warning", -0.5)], "2026-10-05T08:15:00")
         assert nu.send_news_alerts(lambda t, l=None: sent.append(t) or True,
                                    now=pd.Timestamp("2026-10-05T08:20:00")) == 0
-        assert not sent and cfg["news_alerts_sent_until"] == "2026-10-05T08:15:00"
-
-    def test_negative_coverage_from_three_sources_is_urgent(self, mw, alerting, db_path, monkeypatch):
-        cfg, sent = {"news_alerts": True, "news_alerts_sent_until": "2026-10-05T00:00:00"}, []
-        held, nu = self._setup(mw, alerting, db_path, monkeypatch, cfg)
-        notify = lambda t, l=None: sent.append(t) or True
-        now = pd.Timestamp("2026-10-05T09:00:00")
-        self._store(mw, held, [("a", "Allianz shares slide on weak demand", -0.6)], "2026-10-05T08:15:00", "Reuters")
-        self._store(mw, held, [("b", "Allianz stock falls", -0.5)], "2026-10-05T08:15:00", "Reuters")
-        self._store(mw, held, [("c", "Allianz tumbles", -0.7)], "2026-10-05T08:15:00", "Bloomberg")
-        assert nu.send_news_alerts(notify, now=now) == 0                       # two sources only
-        self._store(mw, held, [("d", "Allianz drops as losses mount", -0.8)], "2026-10-05T08:45:00", "FT")
-        assert nu.send_news_alerts(notify, now=now) == 2
-        assert "🔴 *Allianz* (ALV.DE) — negative coverage from 3 sources" in sent[0]
-
-    def test_daily_maximum_holds_back_all_but_critical_events(self, mw, alerting, db_path, monkeypatch):
-        now = pd.Timestamp("2026-10-05T09:00:00")
-        earlier = [(now - pd.Timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%S") for h in (1, 2, 3)]
-        cfg, sent = {"news_alerts": True, "news_alerts_sent_until": "2026-10-05T00:00:00",
-                     "news_alert_state": json.dumps({"sent": earlier, "cooldown": {}})}, []
-        held, nu = self._setup(mw, alerting, db_path, monkeypatch, cfg)
-        notify = lambda t, l=None: sent.append(t) or True
-        self._store(mw, held, [("a", "Allianz beats estimates", 0.8)], "2026-10-05T08:15:00")
-        assert nu.send_news_alerts(notify, now=now) == 0 and not sent
-        self._store(mw, held, [("b", "Allianz issues profit warning", -0.6)], "2026-10-05T08:30:00")
-        assert nu.send_news_alerts(notify, now=now) == 1 and "profit warning" in sent[0]
+        assert not sent
 
     def test_quiet_hours_and_failed_sends_keep_items_for_later(self, mw, alerting, db_path, monkeypatch):
         cfg = {"news_alerts": True, "news_alerts_sent_until": "2026-10-05T00:00:00"}
         held, nu = self._setup(mw, alerting, db_path, monkeypatch, cfg)
         now = pd.Timestamp("2026-10-05T09:00:00")
-        self._store(mw, held, [("a", "Allianz cuts full-year outlook", -0.5)], "2026-10-05T08:15:00")
+        self._store(mw, held, [("a", "Allianz files for insolvency", -0.5)], "2026-10-05T08:15:00")
         monkeypatch.setattr(nu, "quiet_hours_active", lambda: True)
         assert nu.send_news_alerts(lambda t, l=None: True, now=now) == 0
         monkeypatch.setattr(nu, "quiet_hours_active", lambda: False)
@@ -185,24 +228,20 @@ class TestNewsUpdates:
         assert cfg["news_alerts_sent_until"] == "2026-10-05T00:00:00"
         sent = []
         assert nu.send_news_alerts(lambda t, l=None: sent.append(t) or True, now=now) == 1
-        assert "📉" in sent[0] and "guidance cut" in sent[0]
+        assert "📉" in sent[0] and "insolvency" in sent[0]
 
-    def test_digest_lists_strongest_headline_per_holding(self, mw, alerting, db_path, monkeypatch):
+    def test_likely_causes_put_events_first_and_skip_weak_or_unrelated(self, mw, alerting, db_path, monkeypatch):
         held, nu = self._setup(mw, alerting, db_path, monkeypatch, {})
-        recent = (pd.Timestamp.utcnow().replace(tzinfo=None) - pd.Timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S")
-        mw.db.upsert_news(held, [
-            {"uid": "a", "title": "Allianz beats estimates", "publisher": "Wire", "url": "https://x/a",
-             "published_at": recent, "sentiment": 0.8},
-            {"uid": "b", "title": "Allianz gains", "publisher": "Wire", "url": "https://x/b",
-             "published_at": recent, "sentiment": 0.5},
-        ], recent)
-        lines = nu.news_digest_lines(pd.Timestamp.utcnow().replace(tzinfo=None) - pd.Timedelta(days=1))
-        assert lines[0].startswith("📰")
-        assert lines[1] == "🟢 *Allianz* (ALV.DE) — positive · avg +0.65 · 2↑ 0↓ 0→"
-        assert "[Allianz beats estimates](https://x/a)" in lines[2]     # strongest first
-        assert "[Allianz gains](https://x/b)" in lines[3]
+        now = pd.Timestamp("2026-10-05T12:00:00")
+        self._store(mw, held, [("a", "Allianz shares slide", -0.6), ("b", "Allianz cuts full-year outlook", -0.4),
+                               ("c", "Allianz board meets", 0.0), ("d", "Allianz partner Munich Re slumps", -0.8)],
+                    "2026-10-05T08:15:00")
+        lines, keys = nu.likely_causes(held, now=now)
+        assert len(lines) == 2 and "cuts full-year outlook" in lines[0] and "shares slide" in lines[1]
+        assert keys == {"guidance_cut"}
+        assert nu.likely_causes(held, now=now + pd.Timedelta(days=3)) == ([], set())     # too old
 
-    def test_digest_orders_critical_first_and_counts_neutral_only_holdings(self, mw, alerting, db_path, monkeypatch):
+    def test_digest_shows_only_events_and_broad_negative_coverage(self, mw, alerting, db_path, monkeypatch):
         alv, nu = self._setup(mw, alerting, db_path, monkeypatch, {})
         recent = (pd.Timestamp.utcnow().replace(tzinfo=None) - pd.Timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S")
         others = {}
@@ -213,18 +252,19 @@ class TestNewsUpdates:
                           "VALUES (1, ?, '2024-01-02', 'buy', 1, 10)", (sid,))
             others[sym] = sid
         def put(sid, rows):
-            mw.db.upsert_news(sid, [{"uid": f"{sid}-{i}", "title": t, "publisher": "Wire", "url": f"https://x/{sid}{i}",
-                                     "published_at": recent, "sentiment": v} for i, (t, v) in enumerate(rows)], recent)
-        put(alv, [("Allianz beats estimates", 0.8)])
-        put(others["VNA.DE"], [("Vonovia target cut", -0.6), ("Vonovia shares slide", -0.7), ("Vonovia AGM", 0.0)])
-        put(others["MSFT"], [("Microsoft rallies", 0.5), ("Microsoft probe widens", -0.5)])
-        put(others["KO"], [("Coca-Cola annual meeting", 0.0)])
+            mw.db.upsert_news(sid, [{"uid": f"{sid}-{i}", "title": t, "publisher": p, "url": f"https://x/{sid}{i}",
+                                     "published_at": recent, "sentiment": v} for i, (t, v, p) in enumerate(rows)], recent)
+        put(alv, [("Allianz beats estimates", 0.8, "Wire")])
+        put(others["VNA.DE"], [("Vonovia shares slide", -0.6, "Reuters"), ("Vonovia tumbles", -0.7, "FT"),
+                               ("Vonovia sinks", -0.6, "Bloomberg")])
+        put(others["MSFT"], [("Microsoft rallies", 0.7, "Wire"), ("Microsoft probe widens", -0.5, "Wire")])
+        put(others["KO"], [("Coca-Cola annual meeting", 0.0, "Wire")])
         lines = nu.news_digest_lines(pd.Timestamp.utcnow().replace(tzinfo=None) - pd.Timedelta(days=1))
-        heads = [l for l in lines if l[:1] in "🔴🟠⚪🟢"]
-        assert heads[0].startswith("🔴 *Vonovia* (VNA.DE) — critical") and "0↑ 2↓ 1→" in heads[0]
-        assert heads[1].startswith("⚪ *Microsoft* (MSFT) — mixed")
-        assert heads[2].startswith("🟢 *Allianz* (ALV.DE) — positive")
-        assert "1 more holding with neutral news only" in "\n".join(lines)
+        heads = [l for l in lines if l[:1] and l[0] in "🔴🟢"]
+        assert lines[0] == "📰 *News that matters:*"
+        assert heads == ["🔴 *Vonovia* (VNA.DE) — negative coverage from 3 sources",
+                         "🟢 *Allianz* (ALV.DE) — earnings beat"]
+        assert "Microsoft" not in "\n".join(lines) and "Coca-Cola" not in "\n".join(lines)
 
 
 class TestTelegramSplitting:

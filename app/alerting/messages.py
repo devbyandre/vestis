@@ -30,6 +30,10 @@ def describe_alert(alert_type: str, params) -> str:
         mode = p.get("mode", "absolute")
         arrow = "above" if direction == "above" else "below"
         icon = "📈" if direction == "above" else "📉"
+        if threshold is not None and p.get("basis") == "cost":
+            return f"{icon} Price crossed {arrow} {float(threshold):+g}% vs your average cost"
+        if threshold and mode == "absolute" and p.get("basis") == "native":
+            return f"{icon} Price crossed {arrow} {float(threshold):.2f} (listing currency)"
         if threshold and mode == "absolute":
             return f"{icon} Price crossed {arrow} {float(threshold):.2f}"
         elif threshold and mode == "relative":
@@ -42,14 +46,21 @@ def describe_alert(alert_type: str, params) -> str:
         icon = "📉" if direction == "down" else "📈"
         period = f"over {days} trading days" if int(days) > 1 else "vs previous close"
         verb = "drop" if direction == "down" else "rise"
-        return f"{icon} Sudden {verb} >{pct}% {period}"
+        vs = " beyond the market" if p.get("relative_to") == "market" else ""
+        return f"{icon} Sudden {verb} >{pct}%{vs} {period}"
     if alert_type == "earnings_soon":
-        days = p.get("days", 3)
-        return f"📅 Earnings in ≤{days} days"
+        days = int(p.get("days", 3))
+        return "📅 Earnings today" if days == 0 else "📅 Earnings tomorrow" if days == 1 else f"📅 Earnings in ≤{days} days"
+    if alert_type == "dividend_soon":
+        return "💶 Ex-dividend date coming up"
     if alert_type == "rsi":
         if "direction" in p:
             direction = p.get("direction", "above")
             thr = p.get("threshold", 70)
+            if direction == "recover":
+                return f"🔄 RSI back above {thr} after oversold"
+            if direction == "fade":
+                return f"🔄 RSI back below {thr} after overbought"
             if direction == "above":
                 return f"📈 RSI overbought — crossed above {thr}"
             else:
@@ -63,13 +74,27 @@ def describe_alert(alert_type: str, params) -> str:
         long_ = p.get("long", 200)
         ct = p.get("crossover_type", "golden")
         icon = "☀️" if ct == "golden" else "💀"
-        return f"{icon} {ct.capitalize()} cross ({short}/{long_} MA)"
+        return f"{icon} {ct.capitalize()} cross ({short}/{long_} {p.get('ma_type', 'SMA')})"
     if alert_type == "52w":
         typ = p.get("type", "high")
         return "🏔️ New 52-week high" if typ == "high" else "🕳️ New 52-week low"
     if alert_type == "volume_spike":
         mult = p.get("multiplier", 2)
-        return f"📊 Volume spike >{mult}x average"
+        on = {"down": " on a down day", "up": " on an up day"}.get(p.get("direction"), "")
+        return f"📊 Volume spike >{mult}x average{on}"
+    if alert_type == "unusual_move":
+        direction = p.get("direction", "down")
+        icon = "📉" if direction == "down" else "📈" if direction == "up" else "↕️"
+        word = {"down": "drop", "up": "rise"}.get(direction, "move")
+        return f"{icon} Unusual {word} (>{float(p.get('k', 3)):g}× its usual daily move)"
+    if alert_type == "decline_streak":
+        return f"📉 Losing streak ({p.get('days', 5)}+ lower closes, ≥{float(p.get('pct', 10)):g}%)"
+    if alert_type == "peak_break":
+        return f"🛡️ Gain protection — fell {float(p.get('mult', 3)):g}× its daily range below the peak"
+    if alert_type == "breakeven":
+        return "🔁 Back to break-even — exit without a loss?"
+    if alert_type == "buy_setup":
+        return f"🛒 Buy setup ({p.get('min_conditions', 2)}+ buy conditions met)"
     if alert_type == "split_pending":
         split_date = p.get("split_date", "?")
         ratio = p.get("ratio", "?")

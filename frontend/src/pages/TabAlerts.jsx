@@ -6,8 +6,9 @@ import { alertsApi, securitiesApi } from '../lib/api'
 import { qk } from '../lib/queryClient'
 import { fmt } from '../lib/utils'
 import { useUrlParam, setUrlParams } from '../lib/urlState'
-import { ALERT_SCHEMAS, ALERT_TYPES, toFormValues, toParams, validateForm, describeAlert, isEditable } from '../lib/alertSchema'
+import { ALERT_SCHEMAS, ALERT_TYPES, toFormValues, toParams, validateForm, describeAlert, isEditable, fieldLabel } from '../lib/alertSchema'
 import { LoadingOverlay, ErrorMsg, SectionHeader, Modal, ConfirmModal, Pagination, Input, Select, Expander } from '../components/ui'
+import AlertRules from './AlertRules'
 
 const PAGE_SIZE = 15
 
@@ -29,8 +30,8 @@ function AlertForm({ initial, securities, onSubmit, onClose }) {
     const values = { ...f.values, [k]: v }
     // switching RSI zone swaps the default level (70 <-> 30) unless the user typed their own
     if (f.alert_type === 'rsi' && k === 'direction') {
-      const untouched = f.values.threshold === (f.values.direction === 'above' ? '70' : '30')
-      if (untouched) values.threshold = v === 'above' ? '70' : '30'
+      const level = d => (['below', 'recover'].includes(d) ? '30' : '70')
+      if (f.values.threshold === level(f.values.direction)) values.threshold = level(v)
     }
     return { ...f, values }
   })
@@ -65,9 +66,9 @@ function AlertForm({ initial, securities, onSubmit, onClose }) {
       <p className="text-xs text-gray-500 -mt-1">{schema.help}</p>
       <div className="grid grid-cols-2 gap-3">
         {schema.fields.map(f => f.type === 'select'
-          ? <Select key={f.key} label={f.label} value={form.values[f.key]} onChange={v => setValue(f.key, v)}
+          ? <Select key={f.key} label={fieldLabel(f, form.values)} value={form.values[f.key]} onChange={v => setValue(f.key, v)}
               options={f.options.map(([value, label]) => ({ value, label }))} />
-          : <Input key={f.key} label={f.label} type="number" value={form.values[f.key]} onChange={v => setValue(f.key, v)}
+          : <Input key={f.key} label={fieldLabel(f, form.values)} type="number" value={form.values[f.key]} onChange={v => setValue(f.key, v)}
               min={f.min} max={f.max} step={f.step || '1'} />)}
       </div>
       <div className="text-xs text-accent-bright bg-surface-2 rounded-lg px-3 py-2">
@@ -141,7 +142,7 @@ function AlertHistory() {
 }
 
 export default function TabAlerts() {
-  const [view, setView] = useUrlParam('mode', 'manage')
+  const [view, setView] = useUrlParam('mode', 'rules')
   const qc = useQueryClient()
   const [page, setPage] = useState(1)
   const [statusFilter, setStatusFilter] = useState('active')
@@ -154,7 +155,8 @@ export default function TabAlerts() {
   const { data: alerts = [], isLoading, error } = useQuery({ queryKey: qk.alerts(), queryFn: () => alertsApi.list(false) })
 
   const filtered = useMemo(() => {
-    let rows = alerts.filter(a => a.alert_type !== 'split_pending')
+    // automatic alerts live under "Automatic rules"
+    let rows = alerts.filter(a => a.alert_type !== 'split_pending' && !a.auto_managed)
     if (statusFilter === 'active') rows = rows.filter(r => r.active === 1 || r.active === true)
     if (statusFilter === 'inactive') rows = rows.filter(r => !r.active)
     if (typeFilter) rows = rows.filter(r => r.alert_type === typeFilter)
@@ -183,14 +185,14 @@ export default function TabAlerts() {
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.alerts() }),
   })
 
-  const uniqueTypes = [...new Set(alerts.map(a => a.alert_type).filter(t => t !== 'split_pending'))].sort()
+  const uniqueTypes = [...new Set(alerts.filter(a => !a.auto_managed).map(a => a.alert_type).filter(t => t !== 'split_pending'))].sort()
 
   return (
     <div className="space-y-4">
       <SectionHeader title="Alerts Manager" action={
         <div className="flex gap-2 items-center">
           <div className="flex gap-1">
-            {[['manage', 'Alerts'], ['history', 'History']].map(([v, l]) => (
+            {[['rules', 'Automatic rules'], ['manage', 'My alerts'], ['history', 'History']].map(([v, l]) => (
               <button key={v} className={`btn text-xs px-3 py-1.5 ${view === v ? 'btn-primary' : 'btn-ghost'}`}
                 onClick={() => setView(v)}>{l}</button>
             ))}
@@ -199,7 +201,7 @@ export default function TabAlerts() {
         </div>
       } />
 
-      {view === 'history' ? <AlertHistory /> : <>
+      {view === 'history' ? <AlertHistory /> : view === 'rules' ? <AlertRules alerts={alerts} /> : <>
 
       {/* Filters */}
       <div className="card flex flex-wrap gap-3 items-center">

@@ -29,7 +29,7 @@
 |---|---|
 | 📊 **Portfolio Dashboard** | Holdings, P&L, CAGR, max drawdown and Sharpe ratio across multiple portfolios |
 | 📈 **Technical Analysis** | SMA, EMA, RSI, Bollinger Bands, MA crossovers — all charted interactively |
-| 🔔 **Smart Alerts** | Price, RSI, 52-week high/low, volume spike and MA crossover alerts via Telegram |
+| 🔔 **Smart Alerts** | Automatic rules sized to each stock's own volatility (unusual drop, losing streak, gain protection, back to break-even, buy setups, market-wide days), earnings and ex-dividend reminders, the news that may explain each move, plus your own price, RSI, 52-week, volume and MA alerts — via Telegram |
 | 💹 **DCF Valuation** | Discounted Cash Flow model with margin-of-safety ratings per security |
 | 🌍 **FX-Aware** | All values normalised to EUR using live Yahoo Finance exchange rates |
 | 🗂️ **Watchlist** | Research securities before buying — scored by fundamentals (Hot / Warm / Cold) |
@@ -156,7 +156,8 @@ docker compose restart data-fetcher
 | `data-fetcher` — prices | 09:00 UTC Mon–Fri | Quick pre-market price refresh |
 | `data-fetcher` — news | :15 every 2 h, 08–22 UTC Mon–Fri | Headlines + sentiment from Yahoo (ticker), Google News (company name) and market RSS feeds (CNBC, MarketWatch, Investing.com, Nasdaq, FT); also via the Refresh button |
 | `telegram-worker` — immediate | Every 5 min Mon–Fri | Evaluate and fire instant alerts |
-| `telegram-worker` — digest | 19:00 UTC Mon–Fri | Send daily summary |
+| `telegram-worker` — digest | 17:00 UTC Mon–Fri | Send daily summary (what changed today) |
+| `telegram-worker` — weekly digest | 08:00 UTC Sat | Positions since purchase, earnings of the week, year-end tax to-dos |
 
 ---
 
@@ -223,7 +224,7 @@ vestis/
 │   ├── news_sources.py         # Google News by company name + market RSS feeds (setting: news_rss_feeds)
 │   ├── sentiment.py            # Lexicon-based headline sentiment scorer
 │   ├── telegram_worker.py      # Cron entry point (alerts + digest over Telegram)
-│   ├── alerting/               # engine (evaluate/deliver/hold), digest, auto-alert maintenance, quiet hours, messages
+│   ├── alerting/               # engine (evaluate/deliver/hold), automatic rules + maintenance, market day, digest, news, quiet hours, messages
 │   ├── config_utils.py         # Settings management
 │   ├── article_utils.py        # News article helpers
 │   └── setup/db_init.py        # Schema creation (run once at startup)

@@ -250,6 +250,18 @@ class TestAlertsAPI:
         assert r.status_code == 200
         assert api_client.get("/alerts").json() == []
 
+    def test_automatic_rules_read_validate_and_apply(self, api_client, db_path):
+        r = api_client.get("/alerts/rules").json()
+        assert r["rules"]["unusual_move"]["k"] == 3 and r["meta"]["buy_setup"]["intent"] == "buy"
+        bad = [{"unusual_move": {"k": 0}}, {"decline_streak": {"days": 1}}, {"market_day": {"breadth": 10}},
+               {"bogus": {}}]
+        for rules in bad:
+            assert api_client.put("/alerts/rules", json={"rules": rules}).status_code == 422, rules
+        r = api_client.put("/alerts/rules", json={"rules": {"unusual_move": {"k": "3", "enabled": False}}})
+        assert r.status_code == 200
+        rules = api_client.get("/alerts/rules").json()["rules"]
+        assert rules["unusual_move"] == {"enabled": False, "k": 3.0, "min_impact_pct": 0.1}
+
     def test_alert_params_are_validated(self, api_client, db_path):
         sec_id = seed_security(db_path, "TSLA")
         bad = [

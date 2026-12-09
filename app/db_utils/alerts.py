@@ -44,7 +44,7 @@ def create_alert(security_id, alert_type, params_json, notify_mode,
 
 
 def update_alert(alert_id, alert_type=None, params=None, notify_mode=None,
-                 cooldown_seconds=None, active=None, note=None, automatic=False):
+                 cooldown_seconds=None, active=None, note=None, automatic=None):
     updates, values = [], []
     if alert_type is not None:
         updates.append("alert_type = " + _ph()); values.append(alert_type)
@@ -58,7 +58,8 @@ def update_alert(alert_id, alert_type=None, params=None, notify_mode=None,
         updates.append("active = " + _ph()); values.append(int(active))
     if note is not None:
         updates.append("note = " + _ph()); values.append(note)
-    updates.append("auto_managed = " + _ph()); values.append(int(automatic))
+    if automatic is not None:
+        updates.append("auto_managed = " + _ph()); values.append(int(automatic))
     if not updates:
         return
     values.append(int(alert_id))
@@ -81,8 +82,9 @@ def delete_alert(alert_id: int) -> None:
         conn.commit()
 
 
-def dedupe_auto_alerts() -> int:
+def dedupe_auto_alerts(types=None) -> int:
     """Keep one automatic alert per (security, alert_type) and delete the rest.
+    `types` limits this to those alert types (retired kinds are left as they are).
 
     The keeper is the newest active row, or the newest row if none is active.
     Trigger history of deleted rows is moved onto the keeper. Returns the number
@@ -91,6 +93,10 @@ def dedupe_auto_alerts() -> int:
     df = _read_sql("SELECT id, security_id, alert_type, active FROM alerts WHERE auto_managed=1")
     if df.empty:
         return 0
+    if types is not None:
+        df = df[df["alert_type"].isin(list(types))]
+        if df.empty:
+            return 0
     df["active"] = df["active"].fillna(0).astype(int)
     df = df.sort_values(["active", "id"], ascending=False)
     keeper = df.groupby(["security_id", "alert_type"])["id"].transform("first")

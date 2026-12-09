@@ -61,6 +61,8 @@ export const handlers = [
   http.post('/api/news/refresh', () => HttpResponse.json({ started: true })),
 
   http.get('/api/alerts', () => HttpResponse.json([])),
+  http.get('/api/alerts/rules', () => HttpResponse.json({ rules: {}, meta: {} })),
+  http.put('/api/alerts/rules', () => HttpResponse.json({ rules: {} })),
   http.post('/api/alerts', () => HttpResponse.json({ id: 1 })),
   http.put('/api/alerts/:id', () => HttpResponse.json({ ok: true })),
   http.delete('/api/alerts/:id', () => HttpResponse.json({ ok: true })),

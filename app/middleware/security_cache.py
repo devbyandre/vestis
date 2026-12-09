@@ -24,7 +24,12 @@ def get_security_cache_row(security_id) -> Dict[str, Any]:
 def earnings_date(cache: Dict[str, Any]):
     """Next earnings date (naive UTC Timestamp) from a cache row, or None.
     Accepts ISO strings and epoch seconds (older rows were stored as ints)."""
-    ts = cache.get("earningsTimestamp")
+    return cache_date(cache, "earningsTimestamp")
+
+
+def cache_date(cache: Dict[str, Any], key: str):
+    """A date field of a cache row as a naive UTC Timestamp, or None."""
+    ts = cache.get(key)
     if ts is None or pd.isna(ts):
         return None
     try:

@@ -1,23 +1,20 @@
-"""News on Telegram, grouped by holding: a digest section and optional instant
-alerts for urgent news.
+"""News on Telegram: as the likely cause next to price alerts, as instant
+alerts for critical company events, and as a short digest section.
 
-Digest: each holding gets a verdict (critical / negative / mixed / positive /
-neutral), its positive/negative/neutral mix and average score, and its
-strongest headlines; the most worrying holdings come first.
-
-Instant alerts (opt-in, setting news_alerts) are for news that should not wait
-for the digest. Sentiment is only a rough headline score, so a strongly worded
-headline alone is not enough. A holding is urgent when
-- a new headline reports an urgent material event (profit warning, guidance
-  change, earnings beat/miss, takeover, fraud, insolvency, trading halt,
-  dividend cut, management exit — see sentiment.material_event), or
-- COVERAGE_SOURCES different publishers carried negative headlines on it
-  (score <= -news_alert_threshold) within COVERAGE_HOURS.
-Roundups ("Disney, Netflix, Visa and more") never count. A holding is not
-alerted twice for the same reason within COOLDOWN_HOURS, all urgent holdings of
-a run go into one message, and at most news_alert_daily_max messages go out
-per 24 hours (critical events — CAP_EXEMPT — always go out). Everything else
-waits for the digest.
+News on its own is mostly noise; it matters when it explains a move or is
+itself the event. So:
+- likely_causes(): the headlines behind a price alert on a holding — material
+  events first (profit warning, guidance, earnings, takeover, ...; see
+  sentiment.material_event), then the strongest-worded ones. The alert engine
+  puts them into the alert message.
+- send_news_alerts() (opt-in, setting news_alerts): only CRITICAL events —
+  profit warning, insolvency, fraud, trading halt, takeover — about the holding
+  itself. Each holding at most once a day per event, all in one message, and not
+  again when the event already went out with a price alert.
+- news_digest_lines(): holdings with a material event or negative coverage from
+  COVERAGE_SOURCES publishers, one line per story; everything else is only in
+  the News tab.
+Roundups ("Disney, Netflix, Visa and more") never count.
 """
 import json
 import logging
@@ -34,15 +31,16 @@ from sentiment import material_event
 
 Notify = Callable[[str, Optional[tuple]], bool]
 
-DIGEST_MAX_SECURITIES = 8
+DIGEST_MAX_SECURITIES = 5
 ALERT_MAX_SECURITIES = 5
 HEADLINES_PER_SECURITY = 2
 LABEL_MIN = 0.2              # a headline counts as positive/negative from here (as label_for)
+CAUSE_MIN = 0.3              # a headline without an event must be at least this strong to explain a move
+CAUSE_HOURS = 36
 COVERAGE_SOURCES = 3
-COVERAGE_HOURS = 6
+COVERAGE_THRESHOLD = 0.5
 COOLDOWN_HOURS = 24
-DAILY_MAX = 3
-CAP_EXEMPT = {"profit_warning", "insolvency", "fraud", "halt", "takeover"}
+CRITICAL = {"profit_warning", "insolvency", "fraud", "halt", "takeover"}
 # Lists and market wraps that merely name a holding among others.
 _ROUNDUP = re.compile(
     r"\band more\b|final trades|stocks making|biggest (?:moves|movers)|(?:pre-?market|midday|after-?hours) movers|"
@@ -141,35 +139,76 @@ def _headline(item: dict) -> str:
     return f"     • {icon} {head}{publisher}{tag}"
 
 
-def _group_lines(group: dict, headlines: List[dict]) -> List[str]:
-    mix = f"{group['pos']}↑ {group['neg']}↓ {group['neutral']}→"
-    head = (f"{group['icon']} *{md(group['name'])}* ({md(group['symbol'])}) — {group['verdict']} · "
-            f"avg {group['avg']:+.2f} · {mix}")
-    return [head] + [_headline(h) for h in headlines[:HEADLINES_PER_SECURITY]]
+def _material(g: dict, urgent_only: bool = False) -> List[dict]:
+    """A holding's headlines that report a material event about the holding itself.
+    An event worded against its own direction ("avoids insolvency") doesn't count."""
+    return [h for h in g["headlines"] if h["event"] and h["event"]["direction"] * h["sentiment"] > -LABEL_MIN
+            and (h["event"]["urgent"] or not urgent_only) and _names_holding(h["title"], g["name"], g["symbol"])]
+
+
+def _negative_coverage(g: dict, threshold: float = COVERAGE_THRESHOLD) -> List[dict]:
+    neg = [h for h in g["headlines"] if h["sentiment"] <= -threshold]
+    sources = {str(h.get("publisher") or h.get("url")) for h in neg}
+    return neg if len(sources) >= COVERAGE_SOURCES else []
 
 
 def news_digest_lines(since: pd.Timestamp) -> List[str]:
-    """Digest section: per holding with news since `since` (UTC), its verdict,
-    the positive/negative/neutral mix and its strongest headlines. Holdings with
-    only neutral news are just counted."""
+    """Digest section: holdings with a material event or broad negative coverage
+    since `since` (UTC), one line per holding plus its key headlines. Everything
+    else is only in the News tab."""
     holdings = _holdings()
     if holdings.empty:
         return []
     news = db.get_news(since.strftime("%Y-%m-%dT%H:%M:%S"), [int(i) for i in holdings["security_id"]])
-    groups = _grouped(news, holdings)
-    notable = [g for g in groups if g["verdict"] != "neutral" or any(h["event"] for h in g["headlines"])]
-    quiet = len(groups) - len(notable)
-    if not notable and not quiet:
+    notable = []
+    for g in _grouped(news, holdings):
+        events, coverage = _material(g, urgent_only=True), _negative_coverage(g)
+        if not events and not coverage:
+            continue
+        why = sorted({h["event"]["label"] for h in events})
+        if coverage:
+            why.append(f"negative coverage from {len({str(h.get('publisher') or h.get('url')) for h in coverage})} sources")
+        shown = events + [h for h in coverage if h not in events]
+        bad = any(h["event"]["direction"] < 0 for h in events) or bool(coverage)
+        notable.append((not bad, g, why, shown))
+    if not notable:
         return []
-    lines = ["📰 *News on your holdings:*"]
-    for g in notable[:DIGEST_MAX_SECURITIES]:
-        lines += _group_lines(g, g["headlines"])
-    extra = len(notable) - DIGEST_MAX_SECURITIES
-    if extra > 0:
-        lines.append(f"  _+{extra} more holdings with news in Vestis_")
-    if quiet:
-        lines.append(f"  _{quiet} more holding{'s' if quiet != 1 else ''} with neutral news only_")
+    notable.sort(key=lambda x: (x[0], x[1]["avg"]))
+    lines = ["📰 *News that matters:*"]
+    for good, g, why, shown in notable[:DIGEST_MAX_SECURITIES]:
+        icon = "🟢" if good else "🔴"
+        lines.append(f"{icon} *{md(g['name'])}* ({md(g['symbol'])}) — {md(', '.join(why))}")
+        lines += [_headline(h) for h in shown[:HEADLINES_PER_SECURITY]]
+    if len(notable) > DIGEST_MAX_SECURITIES:
+        lines.append(f"  _+{len(notable) - DIGEST_MAX_SECURITIES} more in Vestis_")
     return lines + [""]
+
+
+def likely_causes(security_id: int, now: Optional[pd.Timestamp] = None,
+                  hours: int = CAUSE_HOURS, limit: int = HEADLINES_PER_SECURITY) -> tuple:
+    """Headlines that may explain a move in a security: (lines, event keys).
+
+    Material events about the security come first, then headlines worded at
+    least CAUSE_MIN either way. Empty when there's nothing that fits — which is
+    itself informative (a market or sector move rather than company news).
+    """
+    now = now if now is not None else pd.Timestamp.utcnow().replace(tzinfo=None)
+    targets = db.list_news_targets()
+    if targets.empty:
+        return [], set()
+    targets = targets[targets["security_id"].astype(int) == int(security_id)].drop_duplicates("security_id")
+    if targets.empty:
+        return [], set()
+    news = db.get_news(_iso(now - pd.Timedelta(hours=hours)), [int(security_id)])
+    groups = _grouped(news, targets)
+    if not groups:
+        return [], set()
+    g = groups[0]
+    events = _material(g)
+    rest = [h for h in g["headlines"] if h not in events and abs(h["sentiment"]) >= CAUSE_MIN
+            and _names_holding(h["title"], g["name"], g["symbol"])]
+    picked = (events + rest)[:limit]
+    return [_headline(h) for h in picked], {h["event"]["key"] for h in picked if h["event"]}
 
 
 def _enabled() -> bool:
@@ -180,56 +219,46 @@ def _iso(ts: pd.Timestamp) -> str:
     return ts.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def _setting(key: str, default: float) -> float:
-    try:
-        return float(get_config(key))
-    except (TypeError, ValueError):
-        return default
-
-
 def _state() -> dict:
     raw = get_config("news_alert_state")
     try:
         state = json.loads(raw) if isinstance(raw, str) else (raw or {})
     except ValueError:
         state = {}
-    return {"sent": list(state.get("sent") or []), "cooldown": dict(state.get("cooldown") or {})}
+    return {"cooldown": dict(state.get("cooldown") or {})}
 
 
-def _urgent(new: pd.DataFrame, recent: pd.DataFrame, holdings: pd.DataFrame,
-            threshold: float, cooldown: dict, now: pd.Timestamp) -> List[dict]:
-    """Holdings with urgent news among the `new` headlines: one entry each with
-    its reasons [(key, label, direction)] and the headlines behind them."""
+def _urgent(new: pd.DataFrame, holdings: pd.DataFrame, cooldown: dict, now: pd.Timestamp) -> List[dict]:
+    """Holdings with a new critical event among the `new` headlines: one entry
+    each with its reasons [(key, label, direction)] and the headlines behind them."""
     since = _iso(now - pd.Timedelta(hours=COOLDOWN_HOURS))
-    groups = {g["security_id"]: g for g in _grouped(new, holdings)}
-    coverage = {g["security_id"]: g for g in _grouped(recent, holdings)}
     out = []
-    for sid, g in groups.items():
+    for g in _grouped(new, holdings):
+        sid = g["security_id"]
         reasons, headlines = [], []
-        for h in g["headlines"]:
+        for h in _material(g):
             ev = h["event"]
-            # an event worded against its own direction ("avoids insolvency") is not trusted
-            if not ev or not ev["urgent"] or ev["direction"] * h["sentiment"] <= -LABEL_MIN \
-                    or not _names_holding(h["title"], g["name"], g["symbol"]):
+            if ev["key"] not in CRITICAL or cooldown.get(f"{sid}:{ev['key']}", "") >= since:
                 continue
             if ev["key"] not in [r[0] for r in reasons]:
                 reasons.append((ev["key"], ev["label"], ev["direction"]))
             headlines.append(h)
-        c = coverage.get(sid)
-        if c:
-            neg = [h for h in c["headlines"] if h["sentiment"] <= -threshold]
-            sources = {str(h.get("publisher") or h.get("url")) for h in neg}
-            if len(sources) >= COVERAGE_SOURCES and any(h["uid"] in set(new["uid"]) for h in neg):
-                reasons.append(("coverage", f"negative coverage from {len(sources)} sources", -1))
-                headlines += [h for h in neg if h not in headlines]
-        reasons = [r for r in reasons if cooldown.get(f"{sid}:{r[0]}", "") < since]
         if reasons:
-            keys = {r[0] for r in reasons}
-            shown = [h for h in headlines if (h["event"] or {}).get("key") in keys
-                     or ("coverage" in keys and h["sentiment"] <= -threshold)]
-            out.append({**g, "reasons": reasons, "urgent_headlines": shown})
+            out.append({**g, "reasons": reasons, "urgent_headlines": headlines})
     out.sort(key=lambda u: (min(r[2] for r in u["reasons"]), u["avg"]))   # bad news first
     return out
+
+
+def mark_shown(security_id: int, keys, now: Optional[pd.Timestamp] = None) -> None:
+    """Record events that already went out (e.g. with a price alert) so the
+    news alert doesn't repeat them."""
+    if not keys:
+        return
+    stamp = _iso(now if now is not None else pd.Timestamp.utcnow().replace(tzinfo=None))
+    state = _state()
+    for key in keys:
+        state["cooldown"][f"{int(security_id)}:{key}"] = stamp
+    set_config("news_alert_state", json.dumps(state))
 
 
 def _urgent_lines(u: dict) -> List[str]:
@@ -240,8 +269,8 @@ def _urgent_lines(u: dict) -> List[str]:
 
 
 def send_news_alerts(notify: Notify, now: Optional[pd.Timestamp] = None) -> int:
-    """Send urgent news on holdings fetched since the last run, bundled into one
-    message. Returns how many headlines went out."""
+    """Send critical events on holdings fetched since the last run, bundled into
+    one message. Returns how many headlines went out."""
     if not _enabled():
         return 0
     now = now if now is not None else pd.Timestamp.utcnow().replace(tzinfo=None)
@@ -259,33 +288,21 @@ def send_news_alerts(notify: Notify, now: Optional[pd.Timestamp] = None) -> int:
     if new.empty:
         return 0
     new_mark = str(new["fetched_at"].max())
-    threshold = _setting("news_alert_threshold", 0.5)
-    recent = db.get_news(_iso(now - pd.Timedelta(hours=COVERAGE_HOURS)),
-                         sorted({int(i) for i in new["security_id"]}))
     state = _state()
-    urgent = _urgent(new, recent, holdings, threshold, state["cooldown"], now)
-
+    urgent = _urgent(new, holdings, state["cooldown"], now)
     day_ago = _iso(now - pd.Timedelta(hours=24))
-    state["sent"] = [t for t in state["sent"] if t >= day_ago]
-    if urgent and len(state["sent"]) >= _setting("news_alert_daily_max", DAILY_MAX):
-        held_back = len(urgent)
-        urgent = [u for u in urgent if any(r[0] in CAP_EXEMPT for r in u["reasons"])]
-        if held_back > len(urgent):
-            logging.info("News alerts: daily maximum reached, %d holding(s) wait for the digest",
-                         held_back - len(urgent))
     sent = 0
     if urgent:
-        lines = ["📰 *Urgent news on your holdings*"]
+        lines = ["🚨 *Critical news on your holdings*"]
         for u in urgent[:ALERT_MAX_SECURITIES]:
             lines += _urgent_lines(u)
         if len(urgent) > ALERT_MAX_SECURITIES:
             lines.append(f"  _+{len(urgent) - ALERT_MAX_SECURITIES} more holdings in Vestis_")
-        lines.append("_Other news waits for the daily digest._")
+        lines.append("_Other news comes with price alerts or in the daily digest._")
         if not notify("\n".join(lines), vestis_link("📰 Open News", tab="news")):
             logging.warning("News alert could not be sent; will retry next run")
             return 0
         stamp = _iso(now)
-        state["sent"].append(stamp)
         for u in urgent:
             for key, _label, _dir in u["reasons"]:
                 state["cooldown"][f"{u['security_id']}:{key}"] = stamp
