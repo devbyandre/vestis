@@ -11,7 +11,7 @@ import pandas as pd
 
 import middleware as mw
 from config_utils import get_config, set_config
-from .messages import md, vestis_link
+from .messages import vestis_link, sec_label
 from .quiet_hours import quiet_hours_active
 from .rules import rule_settings
 
@@ -51,7 +51,7 @@ def message(v: dict) -> str:
     if v["standouts"]:
         lines.append("Moved unusually even for this day:")
         for m in v["standouts"][:5]:
-            lines.append(f"  • *{md(m['symbol'])}* {m['change'] * 100:+.1f}%")
+            lines.append(f"  • {sec_label(m.get('name'), m['symbol'])} {m['change'] * 100:+.1f}%")
     else:
         lines.append("_No holding stands out — nothing company-specific to act on._")
     return "\n".join(lines)

@@ -25,7 +25,7 @@ import pandas as pd
 
 import db_utils as db
 from config_utils import get_config, set_config
-from .messages import md, vestis_link
+from .messages import md, vestis_link, short_name
 from .quiet_hours import quiet_hours_active
 from sentiment import material_event
 
@@ -46,20 +46,8 @@ _ROUNDUP = re.compile(
     r"\band more\b|final trades|stocks making|biggest (?:moves|movers)|(?:pre-?market|midday|after-?hours) movers|"
     r"by market cap|stocks? to (?:buy|watch|own|target)|\b(?:top|best|\d+) (?:[\w-]+ ){0,3}(?:stocks|companies|picks|names|etfs)\b|"
     r"\b[A-Z][\w.&'’-]+(?:, [A-Z][\w.&'’-]+){2,}", re.I)
-_SHORT = re.compile(r"[,.]?\s+(inc|corp|corporation|co|company|ag|se|sa|nv|plc|ltd|limited|holding|holdings|"
-                    r"group|kgaa|& co|aktiengesellschaft|a/s|asa|ab)\.?$", re.I)
-
-
 def _short(name: Optional[str], symbol: str) -> str:
-    if not name:
-        return symbol
-    n = re.sub(r"\s*\(.*?\)", "", name).strip()
-    for _ in range(4):
-        m = _SHORT.sub("", n).strip(" ,.-")
-        if m == n:
-            break
-        n = m
-    return n or symbol
+    return short_name(name, symbol)
 
 
 def _holdings() -> pd.DataFrame:

@@ -15,7 +15,7 @@ import pandas as pd
 
 import middleware as mw
 from config_utils import get_config, set_config
-from .messages import md, vestis_link, describe_alert
+from .messages import md, vestis_link, describe_alert, sec_label, short_name
 from .news_updates import news_digest_lines, likely_causes
 
 Notify = Callable[[str, Optional[tuple]], bool]
@@ -23,7 +23,10 @@ TAX_SEASON_FROM_MONTH = 10
 
 
 def _label(r) -> str:
-    return str(r.get("security_label") or r.get("name") or r.get("symbol") or "?")
+    """Plain "Short name (SYMBOL)" for a holdings row (escape with md())."""
+    symbol = r.get("symbol") or "?"
+    short = short_name(r.get("name"), symbol)
+    return symbol if short == symbol else f"{short} ({symbol})"
 
 
 def _moves_lines(snap: pd.DataFrame) -> list:
@@ -35,13 +38,13 @@ def _moves_lines(snap: pd.DataFrame) -> list:
     pnl = sum(m["value"] * m["change"] / (1 + m["change"]) for m in moves)
     icon = "📈" if pnl >= 0 else "📉"
     lines = [f"{icon} Today: *€{pnl:+,.0f}* ({pnl / (value - pnl) * 100 if value - pnl else 0:+.1f}%)", ""]
-    names = dict(zip(snap["security_id"].astype(int), snap.apply(_label, axis=1))) if not snap.empty else {}
+    names = dict(zip(snap["security_id"].astype(int), snap["name"])) if not snap.empty else {}
     unusual = sorted((m for m in moves if m["unusual"]), key=lambda m: m["z"])
     if not unusual:
         return lines + ["😴 _Quiet day — no holding moved unusually for it._", ""]
     lines.append("⚡ *Unusual moves today:*")
     for m in unusual[:6]:
-        lines.append(f"  • *{md(names.get(m['security_id'], m['symbol']))}* {m['change'] * 100:+.1f}% "
+        lines.append(f"  • {sec_label(names.get(m['security_id']), m['symbol'])} {m['change'] * 100:+.1f}% "
                      f"({abs(m['z']):.1f}× its usual move, market {(m['market'] or 0) * 100:+.1f}%)")
         try:
             cause, _keys = likely_causes(m["security_id"], limit=1)
@@ -89,7 +92,11 @@ def _calendar_lines(snap: pd.DataFrame, now: pd.Timestamp, days: int) -> list:
 
     for sid in list(held) + list(watched):
         cache = mw.get_security_cache_row(sid)
-        name = held[sid][0] if sid in held else (cache.get("shortName") or cache.get("longName") or watched[sid])
+        if sid in held:
+            name = held[sid][0]
+        else:
+            short = short_name(cache.get("longName") or cache.get("shortName"), watched[sid])
+            name = watched[sid] if short == watched[sid] else f"{short} ({watched[sid]})"
         tag = "" if sid in held else " 👀"
         edt = mw.earnings_date(cache)
         d = within(edt)
@@ -137,25 +144,32 @@ def _alert_lines(since_ts: pd.Timestamp, freq: str) -> list:
     if not rows:
         return []
     lines = ["🔔 *Alerts since last digest:*"]
+    by_security = {}
     for r in rows:
+        by_security.setdefault(r.get("security_id"), []).append(r)
+    for sid, items in by_security.items():
         try:
-            sec = mw.db.get_security_by_id(int(r.get("security_id"))) or {}
+            sec = mw.db.get_security_by_id(int(sid)) or {}
             basic = mw.get_security_basic(sec.get("symbol")) if sec.get("symbol") else {}
-            name = basic.get("longName") or basic.get("shortName")
-            sym = f"{name} ({sec['symbol']})" if name else sec.get("symbol", "?")
+            label = sec_label(basic.get("longName") or basic.get("shortName"), sec.get("symbol"))
         except Exception:
-            sym = "?"
-        line = f"  • *{md(sym)}* — {describe_alert(r.get('alert_type', ''), r.get('params', '{}'))}"
-        try:
-            detail = json.loads(r.get("payload") or "{}").get("detail")
-        except Exception:
-            detail = None
-        if detail:
-            line += f" ({md(detail)})"
-        if r.get("note"):
-            line += f" — {md(r['note'])}"
-        lines.append(line)
+            label = "*?*"
+        lines.append(label)
+        lines += [_alert_line(r) for r in items]
     return lines + [""]
+
+
+def _alert_line(r) -> str:
+    line = f"  • {describe_alert(r.get('alert_type', ''), r.get('params', '{}'))}"
+    try:
+        detail = json.loads(r.get("payload") or "{}").get("detail")
+    except Exception:
+        detail = None
+    if detail:
+        line += f" ({md(detail)})"
+    if r.get("note"):
+        line += f" — {md(r['note'])}"
+    return line
 
 
 def _section(parts: list, name: str, build) -> None:

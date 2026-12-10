@@ -10,7 +10,7 @@ import pandas as pd
 
 import middleware as mw
 from config_utils import get_config, set_config
-from .messages import md, vestis_link, describe_alert
+from .messages import md, vestis_link, describe_alert, sec_label
 from .news_updates import likely_causes, mark_shown
 from .quiet_hours import quiet_hours_active
 
@@ -106,10 +106,7 @@ def run_immediate(notify: Notify) -> None:
             fired_lines.append((alert_id, line, alert))
         if not fired_lines:
             continue
-        label = f"*{md(symbol)}*"
-        if sec_name:
-            label += f" ({md(sec_name)})"
-        header = f"⚡ *Alert* — {label}"
+        header = f"⚡ *Alert* — {sec_label(sec_name, symbol)}"
         lines = [header] + [l for _, l, _ in fired_lines]
         news_keys = set()
         if any(al.get("alert_type") in MOVE_TYPES for _, _, al in fired_lines):
@@ -148,15 +145,26 @@ def flush_held(notify: Notify) -> int:
     if not held:
         return 0
     held.sort(key=lambda x: x[0])
+    # one block per security, its alerts in the order they fired
+    by_security = {}
+    for ts, r in held:
+        by_security.setdefault(r.get("symbol") or "??", []).append((ts, r))
     lines = [f"🌙 *Held during quiet hours* ({len(held)})"]
-    for ts, r in held[:25]:
-        desc = describe_alert(r.get("alert_type", ""), r.get("params", ""))
-        line = f"  • *{md(r.get('symbol') or '??')}* — {desc}"
-        if r.get("detail"):
-            line += f"\n      {md(r['detail'])}"
-        lines.append(line + f"\n      _{ts.strftime('%a %H:%M')} UTC_")
-    if len(held) > 25:
-        lines.append(f"  … and {len(held) - 25} more")
+    shown = 0
+    for symbol, items in by_security.items():
+        if shown >= 25:
+            break
+        lines.append("")
+        lines.append(sec_label(items[0][1].get("security_name"), symbol))
+        for ts, r in items:
+            desc = describe_alert(r.get("alert_type", ""), r.get("params", ""))
+            line = f"  • {desc} · _{ts.strftime('%a %H:%M')} UTC_"
+            if r.get("detail"):
+                line += f"\n      {md(r['detail'])}"
+            lines.append(line)
+            shown += 1
+    if len(held) > shown:
+        lines.append(f"  … and {len(held) - shown} more")
     if notify("\n".join(lines), vestis_link("🔎 Open alert history", tab="alerts", mode="history")):
         set_config(key, pd.Timestamp.utcnow().replace(tzinfo=None).isoformat())
         return len(held)

@@ -62,7 +62,7 @@ class TestDigest:
              "unusual": True, "date": d}])
         monkeypatch.setattr(alerting.digest, "likely_causes", lambda sid, limit=1: (["     • 📉 Vonovia cuts outlook"], set()))
         text = self._send(alerting, monkeypatch, "daily")
-        assert "Unusual moves today" in text and "*Vonovia* -6.0% (3.4× its usual move" in text
+        assert "Unusual moves today" in text and "*Vonovia* (VNA.DE) -6.0% (3.4× its usual move" in text
         assert "Vonovia cuts outlook" in text
         weekly = self._send(alerting, monkeypatch, "weekly")
         assert "Best since purchase" in weekly and "Unusual moves" not in weekly
@@ -83,12 +83,37 @@ class TestDigest:
         lines = alerting.digest._calendar_lines(mw.get_latest_holdings_snapshot().assign(quantity=[10, 4]), today, 1)
         text = "\n".join(lines)
         assert lines[0] == "📅 *Coming up:*"
-        assert "SAP: ex-dividend today (≈ €20.00)" in text and "SAP: earnings tomorrow" in text
-        assert "ASML 👀: earnings today" in text
+        assert "SAP (SAP.DE): ex-dividend today (≈ €20.00)" in text and "SAP (SAP.DE): earnings tomorrow" in text
+        assert "ASML (ASML.AS) 👀: earnings today" in text
         assert "Vonovia" not in text                                   # paid in 5 days: weekly only
         week = "\n".join(alerting.digest._calendar_lines(
             mw.get_latest_holdings_snapshot().assign(quantity=[10, 4]), today, 7))
-        assert "Vonovia: dividend paid" in week and "(≈ €4.00)" in week
+        assert "Vonovia (VNA.DE): dividend paid" in week and "(≈ €4.00)" in week
+
+
+class TestHeldSummary:
+    def test_held_alerts_are_bundled_per_security_with_short_name_first(self, mw, alerting, db_path, monkeypatch):
+        msft = seed_security(db_path, "MSFT")
+        seed(db_path, "INSERT INTO securities_cache (security_id, longName) VALUES (?, 'Microsoft Corporation')", (msft,))
+        sap = seed_security(db_path, "SAP.DE")
+        a1 = mw.create_alert(msft, "unusual_move", {"k": 3, "direction": "down"})
+        a2 = mw.create_alert(msft, "decline_streak", {"days": 5, "pct": 10})
+        a3 = mw.create_alert(sap, "pct_change", {"pct": 5, "days": 1, "direction": "down"})
+        for a in (a1, a3, a2):
+            mw.log_trigger(a, {"note": "held", "detail": f"detail {a}"})
+        cfg, sent = {}, []
+        monkeypatch.setattr(alerting.engine, "get_config", lambda k: cfg.get(k))
+        monkeypatch.setattr(alerting.engine, "set_config", lambda k, v: cfg.__setitem__(k, v))
+        assert alerting.engine.flush_held(lambda text, link=None: sent.append(text) or True) == 3
+        text = sent[0]
+        assert text.count("Microsoft") == 1 and "*Microsoft* (MSFT)" in text and "*SAP.DE*" in text
+        block = text[text.index("*Microsoft*"):]
+        assert "Unusual drop" in block and "Losing streak" in block.split("*SAP.DE*")[0]
+
+    def test_alert_header_names_the_company_first(self, alerting):
+        assert alerting.messages.sec_label("Microsoft Corporation", "MSFT") == "*Microsoft* (MSFT)"
+        assert alerting.messages.sec_label(None, "VWCE.DE") == "*VWCE.DE*"
+        assert alerting.messages.sec_label("Allianz SE (Germany)", "ALV.DE") == "*Allianz* (ALV.DE)"
 
 
 class TestWorkerEntryPoint:
