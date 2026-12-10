@@ -7,6 +7,7 @@ import { clsx } from 'clsx'
 import { alertsApi } from '../lib/api'
 import { qk } from '../lib/queryClient'
 import { LoadingOverlay, ErrorMsg, Input } from '../components/ui'
+import { secLabel } from '../lib/utils'
 
 const errMsg = e => e.response?.data?.detail || e.message
 
@@ -64,7 +65,7 @@ const parse = s => { try { return typeof s === 'string' ? JSON.parse(s) : (s || 
 // one switched off by you is shown as muted.
 const covered = (alerts, type) => alerts
   .filter(a => a.auto_managed && a.alert_type === type && (a.active || !parse(a.state).auto_off))
-  .sort((a, b) => String(a.symbol).localeCompare(String(b.symbol)))
+  .sort((a, b) => secLabel(a.security_name, a.symbol).localeCompare(secLabel(b.security_name, b.symbol)))
 
 function RuleCard({ type, values, onChange, rows, onToggle }) {
   const ui = RULE_UI[type]
@@ -102,7 +103,7 @@ function RuleCard({ type, values, onChange, rows, onToggle }) {
             <button key={r.id} onClick={() => onToggle(r)}
               title={r.active ? 'Click to mute this rule for this security' : 'Muted — click to switch back on'}
               className={clsx('badge text-xs cursor-pointer', r.active ? 'badge-green' : 'bg-surface-3 text-gray-600 line-through')}>
-              {r.symbol}
+              {secLabel(r.security_name, r.symbol)}
             </button>
           ))}
         </div>

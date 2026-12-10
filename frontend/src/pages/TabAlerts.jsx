@@ -4,7 +4,7 @@ import { Plus, Pencil, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { alertsApi, securitiesApi } from '../lib/api'
 import { qk } from '../lib/queryClient'
-import { fmt } from '../lib/utils'
+import { fmt, shortName, secLabel } from '../lib/utils'
 import { useUrlParam, setUrlParams } from '../lib/urlState'
 import { ALERT_SCHEMAS, ALERT_TYPES, toFormValues, toParams, validateForm, describeAlert, isEditable, fieldLabel } from '../lib/alertSchema'
 import { LoadingOverlay, ErrorMsg, SectionHeader, Modal, ConfirmModal, Pagination, Input, Select, Expander } from '../components/ui'
@@ -58,7 +58,7 @@ function AlertForm({ initial, securities, onSubmit, onClose }) {
         <label className="label">Security</label>
         <select className="select" value={form.security_id} onChange={e => set('security_id')(e.target.value)} required>
           <option value="">Select…</option>
-          {securities.map(s => <option key={s.id} value={s.id}>{s.symbol || s.yahoo_ticker} {s.name ? `— ${s.name}` : ''}</option>)}
+          {securities.map(s => <option key={s.id} value={s.id}>{secLabel(s.name, s.symbol || s.yahoo_ticker)}</option>)}
         </select>
       </div>
       <Select label="Alert type" value={form.alert_type} onChange={changeType}
@@ -95,6 +95,20 @@ function AlertForm({ initial, securities, onSubmit, onClose }) {
 // Open a security in the Technical tab (pushes history so Back returns here)
 const openTechnical = symbol => setUrlParams({ tab: 'technical', symbol, mode: null }, { push: true })
 
+// Short company name with the symbol after it; click opens the security
+function SecurityCell({ name, symbol }) {
+  if (!symbol) return '—'
+  const short = shortName(name)
+  return (
+    <button className="text-left hover:text-accent-bright hover:underline" title={name || symbol}
+      onClick={() => openTechnical(symbol)}>
+      {short && short !== symbol
+        ? <><span className="font-medium text-gray-200">{short}</span> <span className="text-gray-500">({symbol})</span></>
+        : <span className="font-medium">{symbol}</span>}
+    </button>
+  )
+}
+
 function AlertHistory() {
   const [page, setPage] = useState(1)
   const { data: rows = [], isLoading, error } = useQuery({
@@ -117,12 +131,7 @@ function AlertHistory() {
             {paged.map(r => (
               <tr key={r.id} className="table-row">
                 <td className="td text-xs text-gray-400 whitespace-nowrap">{fmt.dateTime(r.triggered_at)}</td>
-                <td className="td text-xs">
-                  {r.symbol
-                    ? <button className="font-medium text-accent-bright hover:underline" title={r.security_name || ''}
-                        onClick={() => openTechnical(r.symbol)}>{r.symbol}</button>
-                    : '—'}
-                </td>
+                <td className="td text-xs"><SecurityCell name={r.security_name} symbol={r.symbol} /></td>
                 <td className="td text-xs text-gray-300">{describeAlert(r.alert_type, r.params)}</td>
                 <td className="td text-xs text-gray-400">{r.detail || '—'}</td>
                 <td className="td text-xs text-gray-500">{r.note || '—'}</td>
@@ -234,9 +243,7 @@ export default function TabAlerts() {
             <tbody>
               {paged.map((r, i) => (
                 <tr key={r.id ?? i} className="table-row">
-                  <td className="td font-medium text-xs">
-                    {r.symbol ? <button className="hover:text-accent-bright hover:underline" onClick={() => openTechnical(r.symbol)}>{r.symbol}</button> : '—'}
-                  </td>
+                  <td className="td text-xs"><SecurityCell name={r.security_name} symbol={r.symbol} /></td>
                   <td className="td"><span className="badge bg-surface-3 text-gray-400 text-xs">{r.alert_type}</span></td>
                   <td className="td text-xs text-gray-400">{describeAlert(r.alert_type, r.params)}</td>
                   <td className="td text-xs text-gray-500">{r.note || '—'}</td>
@@ -280,7 +287,7 @@ export default function TabAlerts() {
 
       <ConfirmModal open={!!deleteAlert} onClose={() => setDeleteAlert(null)}
         onConfirm={() => deleteMut.mutate(deleteAlert.id)} danger
-        title="Delete alert" message={`Delete ${deleteAlert?.alert_type} alert for ${deleteAlert?.symbol}?`} />
+        title="Delete alert" message={`Delete ${deleteAlert?.alert_type} alert for ${secLabel(deleteAlert?.security_name, deleteAlert?.symbol)}?`} />
     </div>
   )
 }

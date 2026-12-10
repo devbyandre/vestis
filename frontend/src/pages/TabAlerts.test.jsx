@@ -79,10 +79,10 @@ describe('TabAlerts — automatic rules', () => {
     market_day: { enabled: true, breadth: 75, min_move: 1.5 },
   }
   const alerts = [
-    { id: 1, security_id: 3, symbol: 'SAP.DE', alert_type: 'unusual_move', params: '{}', active: 1, auto_managed: 1, state: '{}' },
+    { id: 1, security_id: 3, symbol: 'SAP.DE', security_name: 'SAP SE', alert_type: 'unusual_move', params: '{}', active: 1, auto_managed: 1, state: '{}' },
     { id: 2, security_id: 4, symbol: 'TSLA', alert_type: 'unusual_move', params: '{}', active: 0, auto_managed: 1, state: '{"auto_off": "not_held"}' },
     { id: 3, security_id: 3, symbol: 'SAP.DE', alert_type: 'pct_change', params: '{}', active: 0, auto_managed: 1, state: '{"retired": "2026-12-09"}' },
-    { id: 4, security_id: 3, symbol: 'SAP.DE', alert_type: 'rsi', params: '{"threshold": 30, "direction": "below"}', active: 1, auto_managed: 0 },
+    { id: 4, security_id: 3, symbol: 'SAP.DE', security_name: 'SAP SE', alert_type: 'rsi', params: '{"threshold": 30, "direction": "below"}', active: 1, auto_managed: 0 },
   ]
 
   it('shows rules with their securities, mutes one and saves settings', async () => {
@@ -100,7 +100,7 @@ describe('TabAlerts — automatic rules', () => {
     expect(screen.queryByText('TSLA')).not.toBeInTheDocument()               // switched off by the system: hidden
     expect(screen.getByText(/1 older automatic alerts were retired/)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'SAP.DE' }))
+    await user.click(screen.getByRole('button', { name: 'SAP (SAP.DE)' }))     // short name, symbol in brackets
     expect(edited).toEqual(['1', { active: false }])
 
     await user.click(screen.getByLabelText('Back to break-even enabled'))
@@ -110,5 +110,6 @@ describe('TabAlerts — automatic rules', () => {
 
     await user.click(screen.getByRole('button', { name: 'My alerts' }))
     expect(await screen.findByText('1 alerts')).toBeInTheDocument()            // manual alerts only
+    expect(screen.getByRole('button', { name: 'SAP (SAP.DE)' })).toBeInTheDocument()
   })
 })

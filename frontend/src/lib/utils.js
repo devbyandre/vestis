@@ -151,6 +151,13 @@ export const fmtSentiment = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v.
 
 // "Allianz SE" -> "Allianz", "Novo Nordisk A/S" -> "Novo Nordisk" (as on the news side).
 const LEGAL = /[,.]?\s+(inc|incorporated|corp|corporation|co|company|ag|se|sa|nv|n\.v|plc|ltd|limited|holding|holdings|group|kgaa|& co|aktiengesellschaft|asa|a\/s|ab|oyj|spa|class [a-c])\.?$/i
+// "Microsoft (MSFT)" — short company name first, symbol in brackets (as in Telegram messages)
+export function secLabel(name, symbol) {
+  const short = shortName(name)
+  if (!short || short === symbol) return symbol || '—'
+  return symbol ? `${short} (${symbol})` : short
+}
+
 export function shortName(name) {
   if (!name) return null
   let n = String(name).replace(/\s*\(.*?\)/g, '').trim()
