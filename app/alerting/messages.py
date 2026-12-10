@@ -1,5 +1,7 @@
 """Message text helpers shared by the alert engine and the digest (pure, no DB)."""
 import json
+import re
+from typing import Optional
 from urllib.parse import urlencode
 
 import telegram_client as tg
@@ -7,6 +9,30 @@ import telegram_client as tg
 
 def md(text: str) -> str:
     return tg.md_escape(text)
+
+
+_LEGAL_FORM = re.compile(r"[,.]?\s+(inc|corp|corporation|co|company|ag|se|sa|nv|plc|ltd|limited|holding|holdings|"
+                         r"group|kgaa|& co|aktiengesellschaft|a/s|asa|ab)\.?$", re.I)
+
+
+def short_name(name: Optional[str], symbol: str) -> str:
+    """Company name without legal form or bracketed parts ("Microsoft Corporation" -> "Microsoft")."""
+    if not name or not isinstance(name, str):
+        return symbol
+    n = re.sub(r"\s*\(.*?\)", "", name).strip()
+    for _ in range(4):
+        m = _LEGAL_FORM.sub("", n).strip(" ,.-")
+        if m == n:
+            break
+        n = m
+    return n or symbol
+
+
+def sec_label(name: Optional[str], symbol: Optional[str]) -> str:
+    """How messages name a security: *Short name* (SYMBOL), escaped for Telegram."""
+    symbol = symbol or "?"
+    short = short_name(name, symbol)
+    return f"*{md(symbol)}*" if short == symbol else f"*{md(short)}* ({md(symbol)})"
 
 
 def vestis_link(label: str = "🔎 Open in Vestis", **params) -> tuple | None:

@@ -319,7 +319,8 @@ def _context() -> dict:
             qty, mv = float(r.get("quantity") or 0), float(r.get("market_value") or 0)
             cost = float(r.get("cost_basis") or 0)
             if qty > 0:
-                positions[int(r["security_id"])] = {"symbol": r.get("symbol"), "quantity": qty, "value": mv,
+                positions[int(r["security_id"])] = {"symbol": r.get("symbol"), "name": r.get("name"),
+                                                    "quantity": qty, "value": mv,
                                                     "cost_basis": cost, "avg_cost": cost / qty if cost else None}
                 total += mv
     except Exception:
@@ -361,7 +362,7 @@ def holding_moves(k: float = 2.0) -> List[dict]:
             continue
         m = signals.unusual_move(bars.set_index("date")["price"], ctx["market"], k=k, direction="both")
         change = float(bars["price"].iloc[-1] / bars["price"].iloc[-2] - 1)
-        out.append({"security_id": sid, "symbol": pos["symbol"], "value": pos["value"],
+        out.append({"security_id": sid, "symbol": pos["symbol"], "name": pos.get("name"), "value": pos["value"],
                     "change": change, "market": m["market"] if m else None, "z": m["z"] if m else None,
                     "unusual": bool(m and m["hit"]), "date": bars["date"].iloc[-1]})
     return out
