@@ -6,11 +6,46 @@ import db_utils as db
 from .securities import add_security
 
 
+TX_TYPES = ("buy", "sell", "split")
+
+
+class TransactionError(ValueError):
+    """A transaction failed validation — same rules for manual entry, plans and imports."""
+
+
+def validate_transaction(tx_type: str, quantity: float, price: float, fees: float, tx_date: str) -> str:
+    """Normalise and check one transaction; returns the lower-cased type."""
+    t = str(tx_type or "").strip().lower()
+    if t not in TX_TYPES:
+        raise TransactionError(f"type must be one of {', '.join(TX_TYPES)}, got '{tx_type}'")
+    try:
+        q, p, f = float(quantity), float(price), float(fees or 0.0)
+    except (TypeError, ValueError):
+        raise TransactionError("quantity, price and fees must be numbers")
+    if not q > 0:
+        raise TransactionError("quantity must be positive")
+    if t in ("buy", "sell") and not p > 0:
+        raise TransactionError("price must be positive")
+    if f < 0:
+        raise TransactionError("fees can't be negative")
+    try:
+        d = pd.Timestamp(tx_date)
+    except Exception:
+        raise TransactionError(f"invalid date '{tx_date}'")
+    d = d.tz_localize(None) if d.tzinfo else d
+    if d > pd.Timestamp.now() + pd.Timedelta(days=1):
+        raise TransactionError(f"date {str(tx_date)[:10]} is in the future")
+    return t
+
+
 def add_transaction(portfolio_id: int, symbol: str, tx_date: str,
                     tx_type: str, quantity: float, price: float, fees: float = 0.0,
                     external_ref: str | None = None, recompute: bool = True):
     """The one insert path for transactions (manual entry, savings plans, imports).
     recompute=False lets batch callers recompute holdings once per position."""
+    tx_type = validate_transaction(tx_type, quantity, price, fees, tx_date)
+    if not str(symbol or "").strip():
+        raise TransactionError("symbol is required")
     sec_id = add_security(symbol)
     db.insert_transaction(portfolio_id, sec_id, tx_date, tx_type, quantity, price, fees,
                           external_ref=external_ref)
@@ -26,7 +61,7 @@ def edit_transaction(tx_id: int, tx_date: str, tx_type: str,
     """
     Edit a transaction and optionally update the related security.
     """
-    # Update transaction
+    tx_type = validate_transaction(tx_type, quantity, price, fees, tx_date)
     db.update_transaction(tx_id, tx_date, tx_type, quantity, price, fees)
 
     # Update security info if provided

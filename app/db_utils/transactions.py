@@ -203,7 +203,7 @@ def delete_security_if_no_transactions(security_id: int, conn) -> None:
     if cnt == 0:
         for tbl in ("securities_cache", "valuations", "prices", "financials",
                     "dividends", "alerts", "holdings_timeseries",
-                    "security_risk_timeseries", "security_sources", "securities"):
+                    "security_risk_timeseries", "security_sources", "import_aliases", "securities"):
             col = "security_id" if tbl != "securities" else "id"
             cur.execute(_adapt_sql(f"DELETE FROM {tbl} WHERE {col}=?"), (security_id,))
 

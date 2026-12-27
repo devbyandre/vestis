@@ -252,6 +252,21 @@ def apply_schema(conn):
             note         TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS import_profiles (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            name       TEXT UNIQUE NOT NULL,
+            kind       TEXT NOT NULL,
+            config     TEXT,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS import_aliases (
+            source      TEXT NOT NULL,
+            alias       TEXT NOT NULL,
+            security_id INTEGER NOT NULL,
+            PRIMARY KEY (source, alias)
+        );
+
         CREATE TABLE IF NOT EXISTS security_sources (
             security_id     INTEGER PRIMARY KEY,
             provider        TEXT NOT NULL DEFAULT 'yahoo',

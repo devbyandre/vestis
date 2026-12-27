@@ -6,6 +6,7 @@ import { transactionsApi, portfolioApi, securitiesApi } from '../lib/api'
 import { qk } from '../lib/queryClient'
 import { fmt, plotlyConfig } from '../lib/utils'
 import SavingsPlans from '../components/SavingsPlans'
+import ImportWizard from '../components/ImportWizard'
 import { LoadingOverlay, ErrorMsg, Modal, ConfirmModal, SortableTable, SectionHeader, Input, Select, Expander, MetricCard } from '../components/ui'
 
 function PortfolioManager({ portfolios }) {
@@ -354,6 +355,10 @@ export default function TabTransactions() {
       {/* Portfolio management */}
       <Expander title="Manage Portfolios">
         <PortfolioManager portfolios={portfolios} />
+      </Expander>
+
+      <Expander title="Import from Broker">
+        <ImportWizard portfolios={portfolios} securities={securities} />
       </Expander>
 
       <Expander title="Savings Plans">

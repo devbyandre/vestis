@@ -272,6 +272,26 @@ DDL_STATEMENTS = [
         confirmed_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (security_id) REFERENCES securities(id)
     )""",
+
+    # Saved import settings per source/broker: column mapping, target
+    # portfolio, per-ISIN routing, options (see middleware/imports.py).
+    """CREATE TABLE IF NOT EXISTS import_profiles (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        name       TEXT UNIQUE NOT NULL,
+        kind       TEXT NOT NULL,
+        config     TEXT,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )""",
+
+    # Names a broker uses for a security (Scalable pastes have no ISIN),
+    # learned when an import is confirmed.
+    """CREATE TABLE IF NOT EXISTS import_aliases (
+        source      TEXT NOT NULL,
+        alias       TEXT NOT NULL,
+        security_id INTEGER NOT NULL,
+        PRIMARY KEY (source, alias),
+        FOREIGN KEY (security_id) REFERENCES securities(id)
+    )""",
 ]
 
 

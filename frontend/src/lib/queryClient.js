@@ -48,5 +48,6 @@ export const qk = {
   settings: () => ['settings'],
   dataSources: () => ['data-sources'],
   recurring: () => ['recurring'],
+  importProfiles: () => ['import', 'profiles'],
   listingCandidates: (id, isin) => ['data-sources', 'candidates', id, isin],
 }

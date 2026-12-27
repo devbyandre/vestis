@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from typing import Optional
 import pandas as pd
@@ -99,15 +99,18 @@ class SplitCreate(BaseModel):
 
 @router.post("/transactions")
 def add_transaction(body: TransactionCreate):
-    mw.add_transaction(
-        portfolio_id=body.portfolio_id,
-        symbol=body.symbol,
-        tx_date=body.tx_date,
-        tx_type=body.tx_type,
-        quantity=body.quantity,
-        price=body.price,
-        fees=body.fees,
-    )
+    try:
+        mw.add_transaction(
+            portfolio_id=body.portfolio_id,
+            symbol=body.symbol,
+            tx_date=body.tx_date,
+            tx_type=body.tx_type,
+            quantity=body.quantity,
+            price=body.price,
+            fees=body.fees,
+        )
+    except mw.TransactionError as e:
+        raise HTTPException(422, str(e))
     return {"ok": True}
 
 @router.put("/transactions/{tx_id}")
@@ -116,14 +119,17 @@ def edit_transaction(tx_id: int, body: TransactionEdit):
     # no support for reassigning a transaction's portfolio or security, so
     # body.portfolio_id/body.symbol (echoed back from the existing row by
     # the frontend) aren't passed through.
-    mw.edit_transaction(
-        tx_id=tx_id,
-        tx_date=body.tx_date,
-        tx_type=body.tx_type,
-        quantity=body.quantity,
-        price=body.price,
-        fees=body.fees,
-    )
+    try:
+        mw.edit_transaction(
+            tx_id=tx_id,
+            tx_date=body.tx_date,
+            tx_type=body.tx_type,
+            quantity=body.quantity,
+            price=body.price,
+            fees=body.fees,
+        )
+    except mw.TransactionError as e:
+        raise HTTPException(422, str(e))
     return {"ok": True}
 
 @router.delete("/transactions/{tx_id}")

@@ -44,6 +44,8 @@ from .securities import (
 )
 
 from .transactions import (
+    TransactionError,
+    validate_transaction,
     add_transaction,
     edit_transaction,
     remove_transaction,
@@ -142,4 +144,11 @@ from .recurring import (
     create_plan,
     update_plan,
     book_due as book_due_plans,
+)
+
+from .imports import (
+    ImportError_,
+    preview as import_preview,
+    commit as import_commit,
+    create_security as import_create_security,
 )

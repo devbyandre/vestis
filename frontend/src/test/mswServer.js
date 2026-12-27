@@ -51,6 +51,7 @@ export const handlers = [
 
   http.get('/api/data-sources', () => HttpResponse.json([])),
   http.get('/api/recurring', () => HttpResponse.json([])),
+  http.get('/api/import/profiles', () => HttpResponse.json([])),
   http.get('/api/watchlist', () => HttpResponse.json([])),
   http.get('/api/watchlist/symbols', () => HttpResponse.json({ symbols: [] })),
   http.post('/api/watchlist', () => HttpResponse.json({ ok: true })),

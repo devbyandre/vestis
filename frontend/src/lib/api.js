@@ -163,3 +163,24 @@ export const recurringApi = {
   delete: (id) => del(`/recurring/${id}`),
   bookNow: () => post('/recurring/book'),
 }
+
+// ── Batch import ─────────────────────────────────────────────────────────────
+// Files go as base64 inside JSON (small broker exports; no multipart needed).
+export const fileToBase64 = (file) => new Promise((resolve, reject) => {
+  const r = new FileReader()
+  r.onload = () => resolve(String(r.result).split(',')[1] || '')
+  r.onerror = () => reject(r.error)
+  r.readAsDataURL(file)
+})
+
+export const importApi = {
+  sources: () => get('/import/sources'),
+  profiles: () => get('/import/profiles'),
+  saveProfile: (profile) => put('/import/profiles', profile),
+  deleteProfile: (id) => del(`/import/profiles/${id}`),
+  suggestMapping: (file) => post('/import/suggest-mapping', file),
+  preview: (body) => api.post('/import/preview', body, { timeout: 120000 }).then(r => r.data),
+  commit: (kind, rows) => api.post('/import/commit', { kind, rows }, { timeout: 120000 }).then(r => r.data),
+  createSecurity: (symbol, isin) => post('/import/security', { symbol, isin }),
+  templateUrl: '/api/import/template',
+}
