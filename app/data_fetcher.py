@@ -15,6 +15,8 @@ from config_utils import get_config, set_config
 import sys
 import os
 import telegram_client as tg
+from price_providers import get_provider, RateLimited
+from ecb_fx import fetch_ecb_rates
 
 # Direct yfinance cache to a writable, unique location to avoid TzCache folder
 # race conditions when multiple threads init simultaneously.
@@ -203,98 +205,41 @@ def fetch_prices_batch(
     if not tickers_to_fetch:
         return results
 
-    # Attempt download with retries
-    attempt = 0
-    while attempt < max_retries:
+    # Each security is fetched from its confirmed listing (security_sources),
+    # defaulting to Yahoo with its own symbol. Prices are stored under the
+    # security either way, so its identity doesn't depend on the listing.
+    targets = db.get_fetch_targets(tickers_to_fetch)
+    by_provider: Dict[str, List[str]] = {}
+    for sym in tickers_to_fetch:
+        by_provider.setdefault(targets[sym]["provider"], []).append(sym)
+
+    for provider_name, syms in by_provider.items():
+        provider = get_provider(provider_name)
+        fetch_syms = sorted({targets[s]["fetch_symbol"] for s in syms})
+        logging.info("Fetching %s prices for %d tickers...", provider.name, len(fetch_syms))
         try:
-            logging.info("Fetching batch prices for %d tickers (attempt %d)...", len(tickers_to_fetch), attempt + 1)
-            df = yf.download(
-                tickers=tickers_to_fetch,
-                start=start_date,
-                interval="1d",
-                group_by='ticker',
-                # Raw (split-adjusted) closes, so market values match what was
-                # actually traded; 'Adj Close' still carries dividend-adjusted prices.
-                auto_adjust=False,
-                threads=True
-            )
-            break  # success
-        except Exception as e:
-            msg = str(e).lower()
-            if "rate limit" in msg or "too many requests" in msg:
-                logging.error("❌ Yahoo Finance rate limit reached. Stopping script.")
-                sys.exit(1)
-            else:
-                attempt += 1
-                logging.warning("Batch download failed (attempt %d/%d): %s", attempt, max_retries, e)
-                time.sleep(2 ** attempt)
-    else:
-        logging.error("❌ Failed to fetch batch prices after %d attempts: %s", max_retries, tickers_to_fetch)
-        return results
+            hists = provider.fetch_history(fetch_syms, start=start_date, max_retries=max_retries)
+        except RateLimited:
+            logging.error("❌ %s rate limit reached. Stopping script.", provider.name)
+            sys.exit(1)
 
-    # Store prices per symbol
-    for symbol in tickers_to_fetch:
-        try:
-            security_id = db.get_security_id(symbol)
-            hist = None
-
-            # Handle MultiIndex (multiple tickers) vs single ticker
-            if isinstance(df.columns, pd.MultiIndex) and symbol in df.columns.levels[0]:
-                hist = df[symbol].reset_index().rename(columns={
-                    'Date': 'date',
-                    'Open': 'open',
-                    'High': 'high',
-                    'Low': 'low',
-                    'Close': 'close',
-                    'Adj Close': 'adj_close',
-                    'Volume': 'volume'
-                })
-            elif not isinstance(df.columns, pd.MultiIndex):
-                hist = df.reset_index().rename(columns={
-                    'Date': 'date',
-                    'Open': 'open',
-                    'High': 'high',
-                    'Low': 'low',
-                    'Close': 'close',
-                    'Adj Close': 'adj_close',
-                    'Volume': 'volume'
-                })
-
-            if hist is not None:
-                # Ensure all expected columns exist
-                for col in ['date', 'open', 'high', 'low', 'close', 'adj_close', 'volume']:
-                    if col not in hist.columns:
-                        hist[col] = None
-
-                # Convert date to ISO string (YYYY-MM-DD)
-                hist['date'] = pd.to_datetime(hist['date']).dt.strftime('%Y-%m-%d')
-
-                # Fill missing adj_close with close.
-                # Cast to numeric first to avoid pandas object-downcast FutureWarning.
-                hist['adj_close'] = pd.to_numeric(hist['adj_close'], errors='coerce')
-                hist['close'] = pd.to_numeric(hist['close'], errors='coerce')
-                hist['adj_close'] = hist['adj_close'].fillna(hist['close'])
-
-                # Keep only rows with valid date and at least one price
-                hist = hist.dropna(subset=['date'])
-                hist = hist.loc[hist['adj_close'].notna() | hist['close'].notna()]
-
-                if hist.empty:
-                    logging.warning("⚠️ No valid price data for %s, skipping store.", symbol)
-                    results[symbol] = False
+        for symbol in syms:
+            fetch_symbol = targets[symbol]["fetch_symbol"]
+            try:
+                hist = hists.get(fetch_symbol)
+                if hist is None or hist.empty:
+                    logging.warning("⚠️ No valid price data for %s (%s:%s) — confirm a listing "
+                                    "in the Price sources tab.", symbol, provider.name, fetch_symbol)
                     continue
-
-                # Store prices in DB
-                mw.store_prices(security_id, hist)
+                mw.store_prices(db.get_security_id(symbol), hist)
                 results[symbol] = True
                 logging.info("✅ Stored prices for %s (%d rows)", symbol, len(hist))
+            except Exception:
+                logging.exception("Failed to store prices for %s", symbol)
+                results[symbol] = False
 
-        except Exception:
-            logging.exception("Failed to store prices for %s", symbol)
-            results[symbol] = False
-
-        # Respect throttling
-        throttler.wait()
+            # Respect throttling
+            throttler.wait()
 
     return results
 
@@ -322,7 +267,11 @@ def fetch_fundamentals_and_dividends(
     for attempt in range(max_retries):
         try:
             logging.info("Fetching fundamentals & dividends for %s (attempt %d)...", symbol, attempt + 1)
-            t = yf.Ticker(symbol)
+            target = db.get_fetch_targets([symbol])[symbol]
+            if target["provider"] != "yahoo":
+                logging.info("Skipping fundamentals for %s: priced from %s", symbol, target["provider"])
+                return False
+            t = yf.Ticker(target["fetch_symbol"])
 
             # Info
             info = t.info or {}
@@ -469,6 +418,15 @@ def run_fetch(tickers: List[str], batch_size: int = 20, force: bool = False):
     else:
         logging.warning("⚠️ FX rate update incomplete or failed.")
 
+    # Savings plans: book executions whose prices are now stored.
+    try:
+        booked = mw.book_due_plans()
+        if booked:
+            logging.info("✅ Booked %d savings-plan execution(s)", len(booked))
+    except Exception:
+        logging.exception("Booking savings plans failed")
+        _fetch_errors.append("Savings plans: booking failed — see logs")
+
     _notify_fetch_summary()
 
 
@@ -530,6 +488,7 @@ def fetch_missing_fx_rates(
             return True
 
         logging.info("Need to fetch FX for %d currencies.", len(tasks))
+        yahoo_missing = set()  # bases Yahoo had no rate for → ECB fallback below
 
         # Batch tasks to reduce requests
         for i in range(0, len(tasks), batch_size):
@@ -561,7 +520,7 @@ def fetch_missing_fx_rates(
                     for ticker in tickers:
                         if ticker not in df.columns.levels[0]:
                             logging.warning("No FX data for %s", ticker)
-                            all_success = False
+                            yahoo_missing.add(ticker.replace("EUR=X", ""))
                             continue
 
                         base = ticker.replace("EUR=X", "")
@@ -594,15 +553,31 @@ def fetch_missing_fx_rates(
                     sub["base_currency"] = base
                     sub["target_currency"] = "EUR"
                     sub = sub[["date", "base_currency", "target_currency", "rate"]].dropna(subset=["rate"])
+                    if sub.empty:
+                        yahoo_missing.add(base)
+                        continue
 
                     mw.store_fx_rates(sub)
                     logging.info("✅ Stored FX for %s→EUR (%d rows)", base, len(sub))
 
             except Exception as e:
                 logging.warning("❌ FX batch failed (%s): %s", ", ".join(tickers), e)
-                all_success = False
+                yahoo_missing.update(t.replace("EUR=X", "") for t in tickers)
 
             throttler.wait()
+
+        # ECB reference rates fill in what Yahoo couldn't serve.
+        for base, start, end in tasks:
+            base = "GBP" if base == "GBp" else base
+            if base not in yahoo_missing:
+                continue
+            sub = fetch_ecb_rates(base, start, end)
+            if sub.empty:
+                logging.warning("❌ No FX for %s→EUR from Yahoo or the ECB", base)
+                all_success = False
+                continue
+            mw.store_fx_rates(sub)
+            logging.info("✅ Stored FX for %s→EUR from the ECB (%d rows)", base, len(sub))
 
         return all_success
 

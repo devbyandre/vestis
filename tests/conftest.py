@@ -116,7 +116,8 @@ def apply_schema(conn):
             type         TEXT,
             quantity     REAL,
             price        REAL,
-            fees         REAL DEFAULT 0
+            fees         REAL DEFAULT 0,
+            external_ref TEXT
         );
 
         CREATE TABLE IF NOT EXISTS prices (
@@ -237,6 +238,29 @@ def apply_schema(conn):
             fetched_at   TEXT    NOT NULL,
             summary      TEXT
         );
+
+        CREATE TABLE IF NOT EXISTS recurring_transactions (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            portfolio_id INTEGER,
+            security_id  INTEGER,
+            budget       REAL,
+            fees         REAL,
+            start_date   TEXT,
+            end_date     TEXT,
+            frequency    TEXT,
+            active       INTEGER DEFAULT 1,
+            note         TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS security_sources (
+            security_id     INTEGER PRIMARY KEY,
+            provider        TEXT NOT NULL DEFAULT 'yahoo',
+            provider_symbol TEXT,
+            quote_currency  TEXT,
+            confirmed_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_securities_isin ON securities (isin)
+            WHERE isin IS NOT NULL AND isin <> '';
     """)
     conn.commit()
 

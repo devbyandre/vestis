@@ -49,6 +49,8 @@ export const handlers = [
   http.get('/api/analytics/crossovers/:symbol', () => HttpResponse.json([])),
   http.get('/api/analytics/local-extrema/:symbol', () => HttpResponse.json([])),
 
+  http.get('/api/data-sources', () => HttpResponse.json([])),
+  http.get('/api/recurring', () => HttpResponse.json([])),
   http.get('/api/watchlist', () => HttpResponse.json([])),
   http.get('/api/watchlist/symbols', () => HttpResponse.json({ symbols: [] })),
   http.post('/api/watchlist', () => HttpResponse.json({ ok: true })),

@@ -133,6 +133,11 @@ export default function TabSettings() {
         </div>
       </Section>
 
+      <Section title="Price sources">
+        <Field label="OpenFIGI API key (optional)" value={form.openfigi_api_key || ''} onChange={set('openfigi_api_key')} password
+          hint={(form.openfigi_api_key_set ? '✓ Currently set. ' : '') + 'Used to find every listing of an ISIN. Works without a key, just slower — a free key from openfigi.com raises the rate limit.'} />
+      </Section>
+
       <Section title="DCF Parameters">
         <div className="grid grid-cols-2 gap-3">
           <Field label="Projection years" type="number" value={form.dcf_projection_years} onChange={set('dcf_projection_years')} />

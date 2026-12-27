@@ -12,9 +12,10 @@ router = APIRouter(tags=["settings"])
 def get_settings():
     cfg = get_all_config()
     # Never expose secrets in GET — mask them
-    safe = {k: v for k, v in cfg.items() if k not in ("telegram_bot_token", "telegram_chat_id")}
-    safe["telegram_bot_token_set"] = bool(cfg.get("telegram_bot_token"))
-    safe["telegram_chat_id_set"] = bool(cfg.get("telegram_chat_id"))
+    secrets = ("telegram_bot_token", "telegram_chat_id", "openfigi_api_key")
+    safe = {k: v for k, v in cfg.items() if k not in secrets}
+    for k in secrets:
+        safe[f"{k}_set"] = bool(cfg.get(k))
     return safe
 
 # Written by the workers, not by people; the Settings page sends back what it

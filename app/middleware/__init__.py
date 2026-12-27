@@ -123,3 +123,23 @@ from .fx import (
 )
 
 from .tax_planning import plan as plan_tax_sales, estimate_tax
+
+from .data_sources import (
+    SourceError,
+    check_price_sanity,
+    list_data_sources,
+    recommend_for_security,
+    set_isin,
+    set_source,
+    reset_source,
+)
+
+from .recurring import (
+    PlanError,
+    FREQUENCIES,
+    scheduled_dates,
+    list_plans,
+    create_plan,
+    update_plan,
+    book_due as book_due_plans,
+)

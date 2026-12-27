@@ -261,6 +261,17 @@ DDL_STATEMENTS = [
     )""",
 
     "CREATE INDEX IF NOT EXISTS idx_market_news_published ON market_news (published_at)",
+
+    # Confirmed price listing per security (see db_utils/sources.py). No row =
+    # Yahoo with the security's own yahoo_ticker and Yahoo's reported currency.
+    """CREATE TABLE IF NOT EXISTS security_sources (
+        security_id     INTEGER PRIMARY KEY,
+        provider        TEXT NOT NULL DEFAULT 'yahoo',
+        provider_symbol TEXT,
+        quote_currency  TEXT,
+        confirmed_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (security_id) REFERENCES securities(id)
+    )""",
 ]
 
 
@@ -424,6 +435,74 @@ def init_db():
                 logging.info(f"Converted {res.rowcount} dividend yields from percent to fractions")
     except Exception as exc:
         logging.warning(f"dividendYield migration skipped: {exc}")
+
+    # Migration: REAL is a 4-byte float on Postgres (~7 significant digits) —
+    # 123.456789 shares would be stored as 123.4568. Widen the money/quantity
+    # columns to DOUBLE PRECISION. Lossless: existing values keep exactly what
+    # they hold; only new values stop losing precision. SQLite's REAL is
+    # already 8 bytes, so nothing to do there.
+    if is_postgres:
+        for table, cols in (("transactions", ("quantity", "price", "fees")),
+                            ("recurring_transactions", ("budget", "fees")),
+                            ("holdings_timeseries", ("quantity", "market_value", "cost_basis")),
+                            ("fx_rates", ("rate",))):
+            for col in cols:
+                try:
+                    with engine.begin() as conn:
+                        typ = conn.execute(text(
+                            "SELECT data_type FROM information_schema.columns "
+                            "WHERE table_schema = current_schema() AND table_name=:t AND column_name=:c"),
+                            {"t": table, "c": col}).scalar()
+                        if typ == "real":
+                            conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN {col} TYPE DOUBLE PRECISION"))
+                            logging.info(f"Widened {table}.{col} to DOUBLE PRECISION")
+                except Exception as exc:
+                    logging.warning(f"Widening {table}.{col} skipped: {exc}")
+
+    # Migration: transactions.external_ref — where a row came from when it
+    # wasn't typed in by hand: "plan:<id>:<date>" for savings-plan bookings,
+    # a broker's reference for imports. Keeps both idempotent.
+    # recurring_transactions.active — pause a savings plan without ending it.
+    for table, col, typ in (("transactions", "external_ref", "TEXT"),
+                            ("recurring_transactions", "active", "INTEGER DEFAULT 1"),
+                            ("recurring_transactions", "note", "TEXT")):
+        try:
+            with engine.begin() as conn:
+                if is_postgres:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {typ}"))
+                else:
+                    cols = [r[1].lower() for r in conn.execute(text(f"PRAGMA table_info({table})"))]
+                    if col not in cols:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {typ}"))
+        except Exception as exc:
+            logging.warning(f"{table}.{col} migration skipped: {exc}")
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS idx_transactions_external_ref ON transactions (external_ref)"))
+    except Exception as exc:
+        logging.warning(f"external_ref index skipped: {exc}")
+
+    # Migration: an ISIN identifies one security. Partial index, so securities
+    # without an ISIN (crypto, older rows) stay allowed. If existing rows share
+    # an ISIN the index is skipped and the duplicates are logged — fixing them
+    # is a data decision, not something to do silently at startup.
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_securities_isin ON securities (isin) "
+                "WHERE isin IS NOT NULL AND isin <> ''"
+            ))
+    except Exception as exc:
+        try:
+            with engine.connect() as conn:
+                dups = conn.execute(text(
+                    "SELECT isin, COUNT(*) FROM securities WHERE isin IS NOT NULL AND isin <> '' "
+                    "GROUP BY isin HAVING COUNT(*) > 1"
+                )).fetchall()
+            logging.warning(f"Unique ISIN index skipped — duplicate ISINs: {[d[0] for d in dups]} ({exc})")
+        except Exception:
+            logging.warning(f"Unique ISIN index skipped: {exc}")
 
     # Migration (SQLite only): older fetches stored numpy int64 volumes as raw
     # 8-byte blobs, which crash JSON encoding in the price endpoints.

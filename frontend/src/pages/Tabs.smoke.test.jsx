@@ -15,6 +15,7 @@ import TabTransactions from './TabTransactions'
 import TabWatchlist from './TabWatchlist'
 import TabAlerts from './TabAlerts'
 import TabSettings from './TabSettings'
+import TabSources from './TabSources'
 
 const cases = [
   ['TabPortfolio', TabPortfolio, 'Holdings'],
@@ -25,6 +26,7 @@ const cases = [
   ['TabWatchlist', TabWatchlist, 'Watchlist'],
   ['TabAlerts', TabAlerts, 'Alerts Manager'],
   ['TabSettings', TabSettings, 'Settings'],
+  ['TabSources', TabSources, 'Price sources'],
 ]
 
 describe.each(cases)('%s', (_name, Component, heading) => {

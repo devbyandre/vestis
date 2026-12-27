@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { BarChart2, TrendingUp, BookOpen, ArrowLeftRight, Eye, Bell, Settings, Newspaper, DollarSign } from 'lucide-react'
+import { BarChart2, TrendingUp, BookOpen, ArrowLeftRight, Eye, Bell, Settings, Newspaper, DollarSign, Database } from 'lucide-react'
 import { LoadingOverlay } from './components/ui'
 import { useUrlParam, setUrlParams } from './lib/urlState'
 
@@ -13,6 +13,7 @@ const TabTransactions   = lazy(() => import('./pages/TabTransactions'))
 const TabWatchlist      = lazy(() => import('./pages/TabWatchlist'))
 const TabAlerts         = lazy(() => import('./pages/TabAlerts'))
 const TabSettings       = lazy(() => import('./pages/TabSettings'))
+const TabSources        = lazy(() => import('./pages/TabSources'))
 
 const TABS = [
   { id: 'portfolio',    label: 'Portfolio',     icon: <BarChart2 size={14} />,    component: TabPortfolio },
@@ -23,6 +24,7 @@ const TABS = [
   { id: 'transactions', label: 'Transactions',  icon: <ArrowLeftRight size={14} />, component: TabTransactions },
   { id: 'watchlist',    label: 'Watchlist',     icon: <Eye size={14} />,          component: TabWatchlist },
   { id: 'alerts',       label: 'Alerts',        icon: <Bell size={14} />,         component: TabAlerts },
+  { id: 'sources',      label: 'Price sources', icon: <Database size={14} />,     component: TabSources },
   { id: 'settings',     label: 'Settings',      icon: <Settings size={14} />,     component: TabSettings },
 ]
 

@@ -14,15 +14,22 @@ from .core import get_conn, _adapt_sql, _read_sql, _ph, to_iso_date
 from . import holdings as _holdings
 
 
-def insert_transaction(portfolio_id, security_id, tx_date, tx_type, quantity, price, fees=0.0):
+def insert_transaction(portfolio_id, security_id, tx_date, tx_type, quantity, price, fees=0.0,
+                       external_ref=None):
     sql = _adapt_sql("""
-        INSERT INTO transactions(portfolio_id, security_id, date, type, quantity, price, fees)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO transactions(portfolio_id, security_id, date, type, quantity, price, fees, external_ref)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """)
     with get_conn() as conn:
         conn.cursor().execute(sql, (portfolio_id, security_id, to_iso_date(tx_date),
-                                    tx_type, quantity, price, fees))
+                                    tx_type, quantity, price, fees, external_ref))
         conn.commit()
+
+
+def get_external_refs(prefix: str) -> set:
+    """External refs starting with prefix — to skip what's already been booked/imported."""
+    df = _read_sql("SELECT external_ref FROM transactions WHERE external_ref LIKE ?", (prefix + "%",))
+    return set(df["external_ref"].dropna().tolist())
 
 
 def update_transaction(tx_id, tx_date, tx_type, quantity, price, fees):
@@ -196,7 +203,7 @@ def delete_security_if_no_transactions(security_id: int, conn) -> None:
     if cnt == 0:
         for tbl in ("securities_cache", "valuations", "prices", "financials",
                     "dividends", "alerts", "holdings_timeseries",
-                    "security_risk_timeseries", "securities"):
+                    "security_risk_timeseries", "security_sources", "securities"):
             col = "security_id" if tbl != "securities" else "id"
             cur.execute(_adapt_sql(f"DELETE FROM {tbl} WHERE {col}=?"), (security_id,))
 

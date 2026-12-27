@@ -142,3 +142,24 @@ export const settingsApi = {
   update: (settings) => put('/settings', { settings }),
   telegramTest: () => post('/settings/telegram-test'),
 }
+
+// ── Price sources ────────────────────────────────────────────────────────────
+export const dataSourcesApi = {
+  list: () => get('/data-sources'),
+  // Probes Yahoo + OpenFIGI for every candidate listing — can take a minute.
+  candidates: (securityId, isin) =>
+    api.get(`/data-sources/${securityId}/candidates`, { params: { isin: isin || undefined }, timeout: 180000 })
+      .then(r => r.data),
+  set: (securityId, body) => put(`/data-sources/${securityId}`, body),
+  reset: (securityId) => del(`/data-sources/${securityId}`),
+  setIsin: (securityId, isin) => put(`/data-sources/${securityId}/isin`, { isin }),
+}
+
+// ── Savings plans ────────────────────────────────────────────────────────────
+export const recurringApi = {
+  list: () => get('/recurring'),
+  create: (plan) => post('/recurring', plan),
+  update: (id, fields) => put(`/recurring/${id}`, fields),
+  delete: (id) => del(`/recurring/${id}`),
+  bookNow: () => post('/recurring/book'),
+}

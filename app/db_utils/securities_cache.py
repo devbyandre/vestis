@@ -104,6 +104,9 @@ def store_security_cache(security_id: int, info: dict) -> None:
     with get_conn() as conn:
         conn.cursor().execute(sql, data)
         conn.commit()
+    # A confirmed listing currency wins over whatever Yahoo reports this time.
+    from .sources import apply_currency_override
+    apply_currency_override(security_id)
 
 
 def store_lazy_security(security_id: int, data: dict) -> None:

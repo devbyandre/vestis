@@ -5,6 +5,7 @@ import toast from 'react-hot-toast'
 import { transactionsApi, portfolioApi, securitiesApi } from '../lib/api'
 import { qk } from '../lib/queryClient'
 import { fmt, plotlyConfig } from '../lib/utils'
+import SavingsPlans from '../components/SavingsPlans'
 import { LoadingOverlay, ErrorMsg, Modal, ConfirmModal, SortableTable, SectionHeader, Input, Select, Expander, MetricCard } from '../components/ui'
 
 function PortfolioManager({ portfolios }) {
@@ -353,6 +354,11 @@ export default function TabTransactions() {
       {/* Portfolio management */}
       <Expander title="Manage Portfolios">
         <PortfolioManager portfolios={portfolios} />
+      </Expander>
+
+      <Expander title="Savings Plans">
+        <SavingsPlans portfolios={portfolios}
+          symbols={[...new Set(securities.map(s => s.symbol).filter(Boolean))].sort()} />
       </Expander>
 
       {/* Trends */}

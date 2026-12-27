@@ -53,6 +53,7 @@ from .securities_cache import (
 
 from .transactions import (
     insert_transaction,
+    get_external_refs,
     update_transaction,
     list_transactions,
     list_transactions_detailed,
@@ -153,4 +154,27 @@ from .news import (
     get_news_fetch_log,
     get_news,
     delete_news_older_than,
+)
+
+from .sources import (
+    get_source,
+    get_fetch_targets,
+    upsert_source,
+    delete_source,
+    apply_currency_override,
+    delete_prices,
+    set_isin,
+    get_security_id_by_isin,
+    list_data_sources,
+    get_last_buy,
+    get_close_on_or_before,
+)
+
+from .recurring import (
+    list_recurring,
+    get_recurring,
+    insert_recurring,
+    update_recurring,
+    delete_recurring,
+    first_bar_on_or_after,
 )

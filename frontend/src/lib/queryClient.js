@@ -46,4 +46,7 @@ export const qk = {
   kpis: (ids) => ['planning', 'kpis', ids],
   taxSales: (ids, target) => ['planning', 'tax-sales', ids, target],
   settings: () => ['settings'],
+  dataSources: () => ['data-sources'],
+  recurring: () => ['recurring'],
+  listingCandidates: (id, isin) => ['data-sources', 'candidates', id, isin],
 }

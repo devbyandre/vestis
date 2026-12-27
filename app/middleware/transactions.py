@@ -7,10 +7,16 @@ from .securities import add_security
 
 
 def add_transaction(portfolio_id: int, symbol: str, tx_date: str,
-                    tx_type: str, quantity: float, price: float, fees: float = 0.0):
+                    tx_type: str, quantity: float, price: float, fees: float = 0.0,
+                    external_ref: str | None = None, recompute: bool = True):
+    """The one insert path for transactions (manual entry, savings plans, imports).
+    recompute=False lets batch callers recompute holdings once per position."""
     sec_id = add_security(symbol)
-    db.insert_transaction(portfolio_id, sec_id, tx_date, tx_type, quantity, price, fees)
-    db.recompute_holdings_timeseries(portfolio_id, sec_id)
+    db.insert_transaction(portfolio_id, sec_id, tx_date, tx_type, quantity, price, fees,
+                          external_ref=external_ref)
+    if recompute:
+        db.recompute_holdings_timeseries(portfolio_id, sec_id)
+    return sec_id
 
 def edit_transaction(tx_id: int, tx_date: str, tx_type: str,
                      quantity: float, price: float, fees: float,
