@@ -301,3 +301,83 @@ def test_api_import_flow(api_client, db_path):
     r = api_client.post("/transactions", json={"portfolio_id": 1, "symbol": "EUNL.DE", "tx_date": "2026-01-01",
                                                "tx_type": "buy", "quantity": -3, "price": 10})
     assert r.status_code == 422
+
+
+# ── smart defaults: routing from history, date correction, remembered settings ──
+
+def test_history_routes_a_security_to_where_its_earlier_trades_are(mwi, db_path):
+    mw = mwi
+    seed(db_path, "INSERT INTO portfolios (id, name) VALUES (2, 'Own'), (5, 'Kid A')")
+    world = seed_security(db_path, "EUNL.DE", isin="IE00B4L5Y983")
+    minvol = seed_security(db_path, "IQQ0.DE", isin="IE00B8FHGS14")
+    _tx(db_path, 5, world, "2026-10-16", 0.398765, 125.39)         # kid's plan, recorded
+    _tx(db_path, 2, minvol, "2026-10-07", 5.0, 62.11)              # own ETF, recorded elsewhere
+    csv = (TR_HEAD + tr_line("2026-10-16", "BUY", "IE00B4L5Y983", "0.398765", "-50.00", tid="w1")
+           + tr_line("2026-10-07", "BUY", "IE00B8FHGS14", "5.0", "-310.55", tid="m1")
+           + tr_line("2026-11-16", "BUY", "IE00B4L5Y983", "0.412345", "-50.00", tid="w2")
+           + tr_line("2026-11-20", "BUY", "IE00B8FHGS14", "1.0", "-63.00", tid="m2")).encode()
+    res = mw.import_preview("trade_republic", csv, "", {"portfolio_id": 5})
+    by = {r["external_ref"]: r for r in res["rows"]}
+    assert by["tr:m2"]["portfolio_id"] == 2 and by["tr:m2"]["route"] == "history" and by["tr:m2"]["status"] == "new"
+    assert by["tr:w2"]["portfolio_id"] == 5 and by["tr:m1"]["status"] == "duplicate"
+
+
+def test_history_routing_needs_the_file_known_in_the_target(mwi, db_path):
+    """A sibling's identical plan must not pull a first import into their portfolio."""
+    mw = mwi
+    seed(db_path, "INSERT INTO portfolios (id, name) VALUES (5, 'Kid A'), (6, 'Kid B')")
+    world = seed_security(db_path, "EUNL.DE", isin="IE00B4L5Y983")
+    _tx(db_path, 5, world, "2026-10-16", 0.398765, 125.39)
+    csv = (TR_HEAD + tr_line("2026-10-16", "BUY", "IE00B4L5Y983", "0.398765", "-50.00", tid="b1")).encode()
+    res = mw.import_preview("trade_republic", csv, "", {"portfolio_id": 6})
+    r = res["rows"][0]
+    assert r["portfolio_id"] == 6 and r["route"] == "target" and r["status"] == "possible_duplicate"
+
+
+def test_broker_date_corrects_a_recorded_date(mwi, db_path):
+    mw = mwi
+    seed(db_path, "INSERT INTO portfolios (id, name) VALUES (4, 'Plan')")
+    sid = seed_security(db_path, "SAP.DE", isin="DE0007164600")
+    _tx(db_path, 4, sid, "2025-02-08", 90.369, 1000 / 90.369)     # entered two days early
+    data = xlsx([["Allokationsdatum", "Plan", "Instrumententyp", "Instrument", "Beitragsart",
+                  "Ausübungspreis oder Kaufpreis", "Marktpreis", "Verfügbar ab", "Ablaufdatum", "Zugewiesene Menge"],
+                 [45698.0, "EmployeePlan", "Aktien", "Company Share", "Unternehmensbeitrag", 16.6, 20, 0, 0, 30.123],
+                 [45698.0, "EmployeePlan", "Aktien", "Company Share", "Kauf", 16.6, 20, 0, 0, 60.246]])
+    res = mw.import_preview("equateplus", data, "p.xlsx", {"portfolio_id": 4})   # no ISIN given …
+    r = res["rows"][0]
+    assert r["isin"] == "DE0007164600"                                          # … taken from the portfolio
+    assert r["date"] == "2025-02-10" and r["status"] == "corrects_date"
+    mw.import_commit("equateplus", res["rows"])
+    assert mw.db._read_sql("SELECT date FROM transactions")["date"].astype(str).tolist() == ["2025-02-10"]
+
+
+def test_settings_are_remembered_per_source_and_portfolio(mwi, db_path):
+    mw = mwi
+    seed(db_path, "INSERT INTO portfolios (id, name) VALUES (2, 'Own'), (5, 'Kid A')")
+    seed_security(db_path, "EUNL.DE", isin="IE00B4L5Y983")
+    minvol = seed_security(db_path, "IQQ0.DE", isin="IE00B8FHGS14")
+    csv = (TR_HEAD + tr_line("2026-11-20", "BUY", "IE00B8FHGS14", "1.0", "-63.00", tid="m3")).encode()
+    res = mw.import_preview("trade_republic", csv, "", {"portfolio_id": 5, "routes": {f"sec:{minvol}": 2}})
+    out = mw.import_commit("trade_republic", res["rows"], 5, res["parser_config"], None, res["routing"])
+    assert out["profile"] == "Trade Republic → Kid A"
+    # next quarter: no routes passed — the saved ones apply
+    csv2 = (TR_HEAD + tr_line("2027-02-20", "BUY", "IE00B8FHGS14", "1.0", "-64.00", tid="m4")).encode()
+    res2 = mw.import_preview("trade_republic", csv2, "", {"portfolio_id": 5})
+    assert res2["profile"] == "Trade Republic → Kid A"
+    assert res2["rows"][0]["portfolio_id"] == 2 and res2["rows"][0]["route"] == "rule"
+
+
+def test_history_routing_matches_partial_fills_against_one_recorded_row(mwi, db_path):
+    mw = mwi
+    seed(db_path, "INSERT INTO portfolios (id, name) VALUES (2, 'Own'), (5, 'Kid A')")
+    world = seed_security(db_path, "EUNL.DE", isin="IE00B4L5Y983")
+    minvol = seed_security(db_path, "IQQ0.DE", isin="IE00B8FHGS14")
+    _tx(db_path, 5, world, "2026-10-16", 0.398765, 125.39)
+    _tx(db_path, 2, minvol, "2026-10-07", 5.5, 62.11)                  # recorded as one row …
+    csv = (TR_HEAD + tr_line("2026-10-16", "BUY", "IE00B4L5Y983", "0.398765", "-50.00", tid="w1")
+           + tr_line("2026-10-07", "BUY", "IE00B8FHGS14", "5.0", "-310.55", tid="m1")    # … two fills here
+           + tr_line("2026-10-07", "BUY", "IE00B8FHGS14", "0.5", "-31.06", tid="m2")).encode()
+    res = mw.import_preview("trade_republic", csv, "", {"portfolio_id": 5})
+    by = {r["external_ref"]: r for r in res["rows"]}
+    assert by["tr:m1"]["portfolio_id"] == 2 and by["tr:m1"]["route"] == "history"
+    assert by["tr:m1"]["status"] == by["tr:m2"]["status"] == "duplicate"

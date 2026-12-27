@@ -185,8 +185,16 @@ def _classify(rows: List[dict]) -> None:
         for e in near.itertuples(index=False):
             days = abs((pd.Timestamp(e.date) - pd.Timestamp(r["date"])).days)
             if 0 < days <= NEAR_DAYS and abs(float(e.quantity) - r["quantity"]) < max(QTY_TOL, 0.01 * r["quantity"]):
-                r.update(status="possible_duplicate",
-                         reason=f"a similar {r['type']} is recorded on {e.date} in '{e.portfolio}'")
+                exact = abs(float(e.quantity) - r["quantity"]) < QTY_TOL or (
+                    "qty_truncated" in r["flags"] and 0 <= float(e.quantity) - r["quantity"] < 0.01)
+                if exact and int(e.portfolio_id) == int(r["portfolio_id"]) and not str(e.external_ref or "").startswith("plan:"):
+                    # same trade, recorded a few days off: the broker's date wins
+                    r.update(status="corrects_date", fix_tx_id=int(e.id),
+                             quantity=float(e.quantity) if "qty_truncated" in r["flags"] else r["quantity"],
+                             reason=f"corrects the recorded date {e.date} → {r['date']}")
+                else:
+                    r.update(status="possible_duplicate",
+                             reason=f"a similar {r['type']} is recorded on {e.date} in '{e.portfolio}'")
                 used.add(int(e.id))
                 break
 
@@ -235,18 +243,115 @@ def _apply_positions(rows: List[dict], positions: Dict[str, float]) -> List[str]
     return notes
 
 
+# ── routing & saved settings ─────────────────────────────────────────────────
+
+def _route_from_history(rows: List[dict], target: Optional[int]) -> None:
+    """A security whose earlier trades from this file are recorded in another
+    portfolio goes there (one broker account, two owners: your ETF vs your
+    child's). Only once the file is known in the target portfolio — otherwise
+    a first import for one child could match a sibling's identical plan."""
+    todo = [r for r in rows if r.get("route") == "target" and r.get("security_id") and target]
+    if not todo:
+        return
+    lo = min(r["date"] for r in todo)
+    hi = max(r["date"] for r in todo)
+    existing = db.transactions_between(lo, hi)
+    if existing.empty:
+        return
+
+    # Compare per day/security/type against each portfolio's TOTAL — one order may be
+    # two partial fills in the file but one recorded row (or the other way round).
+    groups = defaultdict(list)
+    for r in todo:
+        groups[(r["date"], r["security_id"], r["type"])].append(r)
+    hits = {}
+    for (d, sid, t), grp in groups.items():
+        same = existing[(existing["date"] == d) & (existing["security_id"] == sid) & (existing["type"] == t)]
+        qty = sum(r["quantity"] for r in grp)
+        tol = 0.01 * sum("qty_truncated" in r["flags"] for r in grp) + QTY_TOL
+        found = {int(pid) for pid, q in same.groupby("portfolio_id")["quantity"].sum().items()
+                 if -QTY_TOL * len(grp) <= float(q) - qty < tol}
+        refs = {r.get("external_ref") for r in grp if r.get("external_ref")}
+        found |= {int(e.portfolio_id) for e in same.itertuples(index=False) if e.external_ref in refs}
+        for r in grp:
+            hits[id(r)] = found
+
+    if not any(target in h for h in hits.values()):
+        return                                    # file not known in the target portfolio yet
+    per_sec = defaultdict(lambda: defaultdict(int))
+    for r in todo:
+        for pid in hits[id(r)]:
+            per_sec[r["security_id"]][pid] += 1
+    for r in todo:
+        votes = per_sec.get(r["security_id"])
+        if not votes or target in votes:
+            continue
+        if len(votes) == 1:
+            pid = next(iter(votes))
+            r.update(portfolio_id=pid, route="history")
+
+
+def _saved_profile(kind: str, portfolio_id: Optional[int]) -> Optional[dict]:
+    """Settings remembered for this source + target portfolio."""
+    if not portfolio_id:
+        return None
+    for p in db.list_import_profiles():
+        if p["kind"] == kind and p["config"].get("portfolio_id") == portfolio_id:
+            return p
+    return None
+
+
+def _only_security(portfolio_id: Optional[int]) -> Optional[dict]:
+    """The single security a portfolio holds (an employee-plan portfolio) — or None."""
+    if not portfolio_id:
+        return None
+    held = {sid for (pid, sid), q in db.get_net_quantities().items() if pid == portfolio_id and q > 1e-9}
+    if len(held) != 1:
+        return None
+    sec = db.get_security_by_id(next(iter(held)))
+    isin = sec.get("isin") if sec and isinstance(sec.get("isin"), str) else None
+    return {"symbol": sec["symbol"], "isin": isin} if sec else None
+
+
+def remember_settings(kind: str, portfolio_id: int, routing: List[dict], parser_config: dict,
+                      name: Optional[str] = None) -> str:
+    """Store target, per-security routing and parser options for next time
+    (keyed by source + target portfolio, e.g. "Scalable Capital → Kid B")."""
+    routes = {f"sec:{int(r['security_id'])}": int(r["portfolio_id"]) for r in routing or []
+              if r.get("security_id") and r.get("portfolio_id") and int(r["portfolio_id"]) != int(portfolio_id)}
+    keep = {k: v for k, v in (parser_config or {}).items() if k not in ("profile_name",) and v not in (None, "")}
+    pf = db.list_portfolios()
+    pf_name = pf.loc[pf["id"] == portfolio_id, "name"].iloc[0] if (pf["id"] == portfolio_id).any() else portfolio_id
+    existing = _saved_profile(kind, portfolio_id)
+    name = name or (existing["name"] if existing else f"{importers.LABELS.get(kind, kind).split(' (')[0]} → {pf_name}")
+    old_routes = (existing or {}).get("config", {}).get("routes") or {}
+    db.save_import_profile(name, kind, {"portfolio_id": int(portfolio_id), "routes": {**old_routes, **routes},
+                                        "parser": keep})
+    return name
+
+
 # ── public API ───────────────────────────────────────────────────────────────
 
 def preview(kind: str, content: bytes, filename: str = "", options: Optional[dict] = None) -> dict:
     options = options or {}
     if kind in (None, "", "auto"):
         kind = importers.detect_kind(content, filename)
+
+    default_pf = int(options["portfolio_id"]) if options.get("portfolio_id") else None
+    saved = _saved_profile(kind, default_pf) if options.get("use_saved", True) else None
+    if saved:
+        sc = saved["config"]
+        options = {**options, "routes": {**(sc.get("routes") or {}), **(options.get("routes") or {})},
+                   "config": {**(sc.get("parser") or {}), **(options.get("config") or {})}}
+    if kind == "equateplus" and not (options.get("config") or {}).get("isin"):
+        only = _only_security(default_pf)
+        if only:
+            options = {**options, "config": {**(options.get("config") or {}), "isin": only["isin"], "symbol": only["symbol"]}}
     try:
         parsed = importers.parse(kind, content, options.get("config") or {})
     except ValueError as e:
         raise ImportError_(str(e))
-    default_pf = options.get("portfolio_id")
-    routes = {normalize_isin(k): int(v) for k, v in (options.get("routes") or {}).items() if v}
+    explicit = {str(k): int(v) for k, v in (options.get("routes") or {}).items() if v}
     overrides = {int(k): int(v) for k, v in (options.get("security_overrides") or {}).items() if v}
 
     ids = db.list_security_identities()
@@ -264,7 +369,8 @@ def preview(kind: str, content: bytes, filename: str = "", options: Optional[dic
             r.update(security_id=overrides[i], symbol=hit.iloc[0]["symbol"] if len(hit) else None, match="manual")
         else:
             r.update(_match_security(r, ids, aliases, traded))
-        r["portfolio_id"] = routes.get(normalize_isin(r.get("isin"))) or default_pf
+        rule = explicit.get(f"sec:{r.get('security_id')}") or explicit.get(normalize_isin(r.get("isin")) or "")
+        r["portfolio_id"], r["route"] = (rule, "rule") if rule else (default_pf, "target")
         if not r.get("security_id"):
             r["status"] = "unresolved"
         elif not r["portfolio_id"]:
@@ -283,6 +389,7 @@ def preview(kind: str, content: bytes, filename: str = "", options: Optional[dic
                 r["warnings"].append(str(e))
         rows.append(r)
 
+    _route_from_history(rows, default_pf)
     _classify(rows)
     notes = _apply_positions(rows, options.get("positions") or {})
 
@@ -297,21 +404,33 @@ def preview(kind: str, content: bytes, filename: str = "", options: Optional[dic
     for p in pos.values():
         p["vestis_quantity"] = _position(p["portfolio_id"], p["security_id"])
 
+    routing = {}
+    for r in rows:
+        if r.get("security_id") and r.get("portfolio_id"):
+            routing.setdefault(r["security_id"], {"security_id": r["security_id"], "symbol": r["symbol"],
+                                                  "isin": r.get("isin"), "name": r.get("name"),
+                                                  "portfolio_id": r["portfolio_id"], "route": r["route"]})
     counts = defaultdict(int)
     for r in rows:
         counts[r["status"]] += 1
+    info = parsed.get("info", []) + notes
+    if kind == "equateplus" and (options.get("config") or {}).get("symbol") and not (saved and (saved["config"].get("parser") or {}).get("isin")):
+        info.append(f"plan share taken from the portfolio: {options['config']['symbol']}")
     return {"kind": kind, "label": importers.LABELS.get(kind, kind), "rows": rows, "counts": dict(counts),
-            "info": parsed.get("info", []) + notes, "positions": list(pos.values())}
+            "info": info, "positions": list(pos.values()), "routing": list(routing.values()),
+            "profile": saved["name"] if saved else None, "parser_config": options.get("config") or {}}
 
 
-def commit(kind: str, rows: List[dict]) -> dict:
+def commit(kind: str, rows: List[dict], portfolio_id: Optional[int] = None,
+           parser_config: Optional[dict] = None, profile_name: Optional[str] = None,
+           routing: Optional[List[dict]] = None) -> dict:
     """Write the confirmed rows. Each row: date, type, security_id, portfolio_id,
     quantity, price, fees, external_ref, status ('new' | 'replaces_plan'),
     plan_tx_id, and name/match for learning aliases."""
     # validate everything before writing anything
     clean = []
     for r in rows:
-        if r.get("status") not in ("new", "replaces_plan", "possible_duplicate"):
+        if r.get("status") not in ("new", "replaces_plan", "possible_duplicate", "corrects_date"):
             continue
         sec = db.get_security_by_id(int(r["security_id"])) if r.get("security_id") else None
         if not sec:
@@ -327,8 +446,8 @@ def commit(kind: str, rows: List[dict]) -> dict:
     inserted = replaced = skipped = 0
     touched = set()
     for r in clean:
-        if r["status"] == "replaces_plan" and r.get("plan_tx_id"):
-            db.update_transaction_fill(int(r["plan_tx_id"]), r["date"], float(r["quantity"]),
+        if r["status"] in ("replaces_plan", "corrects_date") and (r.get("plan_tx_id") or r.get("fix_tx_id")):
+            db.update_transaction_fill(int(r.get("plan_tx_id") or r["fix_tx_id"]), r["date"], float(r["quantity"]),
                                        float(r["price"]), float(r.get("fees") or 0))
             replaced += 1
         else:
@@ -346,8 +465,11 @@ def commit(kind: str, rows: List[dict]) -> dict:
             db.save_import_alias(kind, r["name"], int(r["security_id"]))
     for pid, sid in touched:
         db.recompute_holdings_timeseries(pid, sid)
-    logging.info("Import %s: %d inserted, %d plan estimates replaced, %d skipped", kind, inserted, replaced, skipped)
-    return {"inserted": inserted, "replaced": replaced, "skipped": skipped}
+    logging.info("Import %s: %d inserted, %d replaced/corrected, %d skipped", kind, inserted, replaced, skipped)
+    out = {"inserted": inserted, "replaced": replaced, "skipped": skipped}
+    if portfolio_id:
+        out["profile"] = remember_settings(kind, int(portfolio_id), routing or rows, parser_config or {}, profile_name)
+    return out
 
 
 def create_security(symbol: str, isin: Optional[str] = None) -> int:

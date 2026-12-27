@@ -18,11 +18,13 @@ const SOURCES = [
   { kind: 'generic_csv', label: 'Other CSV (map the columns)' },
 ]
 const FIELDS = ['date', 'isin', 'symbol', 'type', 'quantity', 'price', 'amount', 'fees', 'reference']
-const SELECTABLE = ['new', 'replaces_plan', 'possible_duplicate']
-const DEFAULT_ON = ['new', 'replaces_plan']
+const SELECTABLE = ['new', 'replaces_plan', 'corrects_date', 'possible_duplicate']
+const DEFAULT_ON = ['new', 'replaces_plan', 'corrects_date']
+const ROUTE_LABEL = { history: 'from history', rule: 'saved', target: 'default', manual: 'chosen' }
 const STATUS = {
   new: ['badge-green', 'new'],
   replaces_plan: ['badge-blue', 'replaces plan estimate'],
+  corrects_date: ['badge-blue', 'corrects date'],
   duplicate: ['bg-surface-3 text-gray-400 badge', 'already recorded'],
   possible_duplicate: ['badge-yellow', 'possible duplicate'],
   unresolved: ['badge-red', 'security?'],
@@ -121,18 +123,23 @@ export default function ImportWizard({ portfolios, securities }) {
     onError: e => toast.error(e.message),
   })
   const commitMut = useMutation({
-    mutationFn: () => importApi.commit(preview.kind, preview.rows.filter(r => selected.has(r.idx))),
+    mutationFn: () => importApi.commit(preview.kind, preview.rows.filter(r => selected.has(r.idx)), rememberBody()),
     onSuccess: r => {
-      toast.success(`Imported ${r.inserted} transaction(s)` + (r.replaced ? `, replaced ${r.replaced} plan estimate(s)` : ''))
+      toast.success(`Imported ${r.inserted} transaction(s)` + (r.replaced ? `, updated ${r.replaced}` : '')
+        + (r.profile ? ` — settings saved as “${r.profile}”` : ''))
+      qc.invalidateQueries({ queryKey: qk.importProfiles() })
       ;['transactions', 'holdings', 'recurring', 'analytics', 'planning'].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
       setPreview(null); setFile(null); setText(''); setOverrides({}); setPositions({})
     },
     onError: e => toast.error(e.message),
   })
+  const rememberBody = () => ({
+    portfolio_id: portfolioId ? Number(portfolioId) : null, parser_config: preview?.parser_config || config,
+    routing: preview?.routing || [], profile_name: profileName.trim() || preview?.profile || null,
+  })
   const saveProfileMut = useMutation({
-    mutationFn: () => importApi.saveProfile({ name: profileName, kind: preview?.kind || kind,
-      config: { ...config, portfolio_id: portfolioId ? Number(portfolioId) : null, routes } }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: qk.importProfiles() }); toast.success('Import settings saved') },
+    mutationFn: () => importApi.remember({ kind: preview?.kind || kind, ...rememberBody() }),
+    onSuccess: r => { qc.invalidateQueries({ queryKey: qk.importProfiles() }); toast.success(`Settings saved as “${r.profile}”`) },
     onError: e => toast.error(e.message),
   })
   const createSecMut = useMutation({
@@ -146,13 +153,14 @@ export default function ImportWizard({ portfolios, securities }) {
     onError: e => toast.error(e.message),
   })
 
+  // Picking saved settings just sets source + portfolio; the server applies the rest
+  // (routing, options) for that pair on every preview.
   const applyProfile = (id) => {
     const p = profiles.find(x => String(x.id) === id)
     if (!p) return
-    setKind(p.kind); setProfileName(p.name)
+    setKind(p.kind)
     setPortfolioId(p.config.portfolio_id ?? '')
-    setRoutes(p.config.routes || {})
-    setConfig(p.config)
+    setRoutes({}); setConfig({ contribution_eur: 1000, order_fee: 0.99, ...(p.config.parser || {}) })
     setPreview(null)
   }
 
@@ -177,16 +185,11 @@ export default function ImportWizard({ portfolios, securities }) {
   }
 
   const rerun = (patch) => previewMut.mutate({ options: { ...body().options, ...patch } })
-  const setRoute = (isin, pid) => { const r = { ...routes, [isin]: pid ? Number(pid) : undefined }; setRoutes(r); rerun({ routes: r }) }
+  const setRoute = (sid, pid) => { const r = { ...routes, [`sec:${sid}`]: pid ? Number(pid) : undefined }; setRoutes(r); rerun({ routes: r }) }
   const setOverride = (idx, sid) => { const o = { ...overrides, [idx]: Number(sid) }; setOverrides(o); rerun({ security_overrides: o }) }
 
   const rows = preview?.rows || []
   const visible = rows.filter(r => showSkipped || !['duplicate', 'unsupported'].includes(r.status))
-  const bySecurity = useMemo(() => {
-    const m = {}
-    rows.filter(r => r.isin && r.security_id).forEach(r => { m[r.isin] = m[r.isin] || r })
-    return Object.values(m)
-  }, [rows])
   const toggle = (idx) => setSelected(s => { const n = new Set(s); n.has(idx) ? n.delete(idx) : n.add(idx); return n })
   const canPreview = (file || text.trim()) && portfolioId && !previewMut.isPending
 
@@ -235,7 +238,7 @@ export default function ImportWizard({ portfolios, securities }) {
         <div className="grid md:grid-cols-4 gap-3">
           <div>
             <label className="label">Plan share ISIN</label>
-            <input className="input font-mono" placeholder="ISIN of the plan's share" value={config.isin || ''}
+            <input className="input font-mono" placeholder="empty = the share the portfolio holds" value={config.isin || ''}
               onChange={e => setConfig(c => ({ ...c, isin: e.target.value.toUpperCase() }))} />
           </div>
           <p className="md:col-span-3 text-xs text-gray-500 self-end">
@@ -280,15 +283,19 @@ export default function ImportWizard({ portfolios, securities }) {
             {preview.info.map(i => <span key={i} className="text-gray-500">· {i}</span>)}
           </div>
 
-          {bySecurity.length > 1 && (
-            <details className="text-xs">
-              <summary className="cursor-pointer text-gray-400">Portfolio per security (e.g. one ETF belongs to someone else)</summary>
+          {preview.profile && (
+            <p className="text-xs text-gray-500">Using saved settings “{preview.profile}”.</p>
+          )}
+
+          {preview.routing?.length > 1 && (
+            <details className="text-xs" open={preview.routing.some(r => r.route !== 'target')}>
+              <summary className="cursor-pointer text-gray-400">Portfolio per security (e.g. one ETF in this account belongs to someone else)</summary>
               <div className="grid md:grid-cols-2 gap-1 mt-2">
-                {bySecurity.map(r => (
-                  <div key={r.isin} className="flex items-center gap-2">
-                    <span className="flex-1 truncate">{r.symbol} <span className="text-gray-500 font-mono">{r.isin}</span></span>
-                    <select className="select w-40" value={routes[r.isin] || ''} onChange={e => setRoute(r.isin, e.target.value)}>
-                      <option value="">{pfName[portfolioId] || 'default'}</option>
+                {preview.routing.map(r => (
+                  <div key={r.security_id} className="flex items-center gap-2">
+                    <span className="flex-1 truncate">{r.symbol} <span className="text-gray-500">{r.name || r.isin}</span></span>
+                    <span className="text-gray-500 w-20 text-right">{ROUTE_LABEL[r.route] || r.route}</span>
+                    <select className="select w-40" value={r.portfolio_id || ''} onChange={e => setRoute(r.security_id, e.target.value)}>
                       {portfolios.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                     </select>
                   </div>
@@ -386,10 +393,10 @@ export default function ImportWizard({ portfolios, securities }) {
               Import {selected.size} row{selected.size === 1 ? '' : 's'}
             </button>
             <span className="flex-1" />
-            <input className="input w-56" placeholder="Save these settings as… (e.g. Trade Republic)" value={profileName}
+            <input className="input w-56" placeholder={preview.profile || 'Name for these settings (optional)'} value={profileName}
               onChange={e => setProfileName(e.target.value)} />
-            <button className="btn-ghost text-xs" disabled={!profileName.trim() || saveProfileMut.isPending}
-              onClick={() => saveProfileMut.mutate()}><Save size={12} /> Save</button>
+            <button className="btn-ghost text-xs" disabled={!portfolioId || saveProfileMut.isPending}
+              onClick={() => saveProfileMut.mutate()}><Save size={12} /> Save settings</button>
           </div>
         </div>
       )}

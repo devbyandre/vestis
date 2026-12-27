@@ -180,7 +180,10 @@ export const importApi = {
   deleteProfile: (id) => del(`/import/profiles/${id}`),
   suggestMapping: (file) => post('/import/suggest-mapping', file),
   preview: (body) => api.post('/import/preview', body, { timeout: 120000 }).then(r => r.data),
-  commit: (kind, rows) => api.post('/import/commit', { kind, rows }, { timeout: 120000 }).then(r => r.data),
+  // portfolio_id/parser_config/routing → the settings are remembered for this source + portfolio
+  commit: (kind, rows, remember = {}) =>
+    api.post('/import/commit', { kind, rows, ...remember }, { timeout: 120000 }).then(r => r.data),
+  remember: (body) => post('/import/remember', body),
   createSecurity: (symbol, isin) => post('/import/security', { symbol, isin }),
   templateUrl: '/api/import/template',
 }

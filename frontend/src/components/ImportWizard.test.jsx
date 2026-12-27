@@ -13,6 +13,9 @@ const row = (o) => ({ line: 2, date: '2026-12-21', type: 'buy', quantity: 1, pri
 const PREVIEW = {
   kind: 'scalable_paste', label: 'Scalable Capital (copy & paste)',
   counts: { new: 1, duplicate: 1, possible_duplicate: 1, unresolved: 1 }, info: ['50 cash rows skipped'],
+  profile: 'Scalable Capital → Scalable Capital', parser_config: { order_fee: 0.99 },
+  routing: [{ security_id: 70, symbol: 'EUNL.DE', portfolio_id: 1, route: 'target' },
+            { security_id: 74, symbol: 'IQQ0.DE', portfolio_id: 5, route: 'history' }],
   positions: [{ key: '1:70', portfolio_id: 1, security_id: 70, symbol: 'EUNL.DE', truncated_rows: 1, vestis_quantity: 455.9 }],
   rows: [
     row({ idx: 0, status: 'new', quantity: 2.47, flags: ['qty_truncated'] }),
@@ -24,10 +27,11 @@ const PREVIEW = {
 }
 
 describe('defaultSelection', () => {
-  it('selects new rows and plan replacements, never duplicates', () => {
+  it('selects new rows, plan replacements and date corrections, never duplicates', () => {
     const sel = defaultSelection([{ idx: 0, status: 'new' }, { idx: 1, status: 'replaces_plan' },
-      { idx: 2, status: 'duplicate' }, { idx: 3, status: 'possible_duplicate' }, { idx: 4, status: 'unresolved' }])
-    expect([...sel]).toEqual([0, 1])
+      { idx: 2, status: 'duplicate' }, { idx: 3, status: 'possible_duplicate' }, { idx: 4, status: 'unresolved' },
+      { idx: 5, status: 'corrects_date' }])
+    expect([...sel]).toEqual([0, 1, 5])
   })
 })
 
@@ -50,10 +54,14 @@ describe('ImportWizard', () => {
     expect(await screen.findByText('Berkshire Hathaway B')).toBeInTheDocument()
     expect(screen.queryByText('2026-11-19')).not.toBeInTheDocument()          // duplicate hidden
     expect(screen.getByText(/Scalable cuts quantities/)).toBeInTheDocument()   // position check offered
+    expect(screen.getByText(/Using saved settings/)).toBeInTheDocument()
+    expect(screen.getByText('from history')).toBeInTheDocument()
 
     fireEvent.click(screen.getByText('Import 1 row'))
     await waitFor(() => expect(committed).not.toBeNull())
     expect(committed.kind).toBe('scalable_paste')
     expect(committed.rows.map(r => r.idx)).toEqual([0])
+    expect(committed.portfolio_id).toBe(1)                                    // settings remembered
+    expect(committed.routing).toHaveLength(2)
   })
 })

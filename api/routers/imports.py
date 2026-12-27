@@ -46,6 +46,18 @@ class PreviewBody(FileBody):
 class CommitBody(BaseModel):
     kind: str
     rows: List[dict]
+    portfolio_id: Optional[int] = None      # set → remember these settings for next time
+    parser_config: dict = {}
+    profile_name: Optional[str] = None
+    routing: List[dict] = []
+
+
+class RememberBody(BaseModel):
+    kind: str
+    portfolio_id: int
+    routing: List[dict] = []
+    parser_config: dict = {}
+    profile_name: Optional[str] = None
 
 
 class ProfileBody(BaseModel):
@@ -89,9 +101,18 @@ def preview(body: PreviewBody):
 @router.post("/import/commit")
 def commit(body: CommitBody):
     try:
-        return {"ok": True, **mw.import_commit(body.kind, body.rows)}
+        return {"ok": True, **mw.import_commit(body.kind, body.rows, body.portfolio_id, body.parser_config,
+                                               body.profile_name, body.routing)}
     except mw.ImportError_ as e:
         raise HTTPException(422, str(e))
+
+
+@router.post("/import/remember")
+def remember(body: RememberBody):
+    """Save the current source + portfolio settings without importing anything."""
+    name = mw.import_remember_settings(body.kind, body.portfolio_id, body.routing, body.parser_config,
+                                       body.profile_name)
+    return {"ok": True, "profile": name}
 
 
 @router.post("/import/security")
