@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel
 from typing import Optional
 
@@ -10,12 +10,17 @@ router = APIRouter(tags=["portfolios"])
 
 
 @router.get("/portfolios")
-def get_portfolios():
-    return _df(mw.list_portfolios())
+def get_portfolios(portfolio_ids: Optional[str] = Query(None)):
+    """All portfolios, or — when the UI is scoped to a person — just theirs."""
+    df = mw.list_portfolios()
+    if portfolio_ids:
+        df = df[df["id"].isin([int(x) for x in portfolio_ids.split(",") if x.strip()])]
+    return _df(df)
 
 
 class PortfolioCreate(BaseModel):
     name: str
+    person_id: Optional[int] = None
 
 class PortfolioRename(BaseModel):
     old_name: str
@@ -27,8 +32,8 @@ class PortfolioDelete(BaseModel):
 
 @router.post("/portfolios")
 def create_portfolio(body: PortfolioCreate):
-    pid = mw.create_portfolio(body.name)
-    return {"id": pid, "name": body.name}
+    pid = mw.create_portfolio(body.name, body.person_id)
+    return {"id": pid, "name": body.name, "person_id": body.person_id}
 
 @router.put("/portfolios/rename")
 def rename_portfolio(body: PortfolioRename):

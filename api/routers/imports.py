@@ -124,8 +124,12 @@ def create_security(body: SecurityBody):
 
 
 @router.get("/import/profiles")
-def list_profiles():
-    return mw.db.list_import_profiles()
+def list_profiles(portfolio_ids: Optional[str] = None):
+    profiles = mw.db.list_import_profiles()
+    if portfolio_ids:
+        ids = {int(x) for x in portfolio_ids.split(",") if x.strip()}
+        profiles = [p for p in profiles if p["config"].get("portfolio_id") in ids]
+    return profiles
 
 
 @router.put("/import/profiles")

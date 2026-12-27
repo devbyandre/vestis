@@ -153,3 +153,12 @@ from .imports import (
     create_security as import_create_security,
     remember_settings as import_remember_settings,
 )
+
+from .people import (
+    PeopleError,
+    list_people,
+    create_person,
+    update_person,
+    delete_person,
+    assign_portfolio,
+)

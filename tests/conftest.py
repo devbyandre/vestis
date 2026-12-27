@@ -39,11 +39,21 @@ def _pop_package_modules(*prefixes):
 def apply_schema(conn):
     """Create all tables from the canonical DDL (mirrors setup/db_init.py)."""
     conn.executescript("""
-        CREATE TABLE IF NOT EXISTS portfolios (
-            id   INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT UNIQUE NOT NULL
+        CREATE TABLE IF NOT EXISTS people (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            name          TEXT UNIQUE NOT NULL,
+            tax_allowance REAL,
+            joint_with    INTEGER,
+            sort_order    INTEGER DEFAULT 0
         );
-        INSERT OR IGNORE INTO portfolios (id, name) VALUES (1, 'Default');
+        INSERT OR IGNORE INTO people (id, name) VALUES (1, 'Me');
+
+        CREATE TABLE IF NOT EXISTS portfolios (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            name      TEXT UNIQUE NOT NULL,
+            person_id INTEGER
+        );
+        INSERT OR IGNORE INTO portfolios (id, name, person_id) VALUES (1, 'Default', 1);
 
         CREATE TABLE IF NOT EXISTS securities (
             id           INTEGER PRIMARY KEY AUTOINCREMENT,

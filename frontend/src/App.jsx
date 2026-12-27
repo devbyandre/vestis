@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { BarChart2, TrendingUp, BookOpen, ArrowLeftRight, Eye, Bell, Settings, Newspaper, DollarSign, Database } from 'lucide-react'
 import { LoadingOverlay } from './components/ui'
 import { useUrlParam, setUrlParams } from './lib/urlState'
+import { PersonProvider, PersonSwitcher } from './lib/person'
 
 // Lazy load each tab — only bundles what's needed
 const TabPortfolio      = lazy(() => import('./pages/TabPortfolio'))
@@ -39,6 +40,7 @@ export default function App() {
   const ActiveComponent = TABS.find(t => t.id === activeTab)?.component ?? TabPortfolio
 
   return (
+    <PersonProvider fallback={<LoadingOverlay label="Loading…" />}>
     <div className="min-h-screen flex flex-col">
       {/* Header */}
       <header className="border-b border-surface-3 bg-surface-1 sticky top-0 z-40">
@@ -65,6 +67,7 @@ export default function App() {
               </button>
             ))}
           </nav>
+          <PersonSwitcher />
         </div>
       </header>
 
@@ -75,5 +78,6 @@ export default function App() {
         </Suspense>
       </main>
     </div>
+    </PersonProvider>
   )
 }

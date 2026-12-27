@@ -26,6 +26,7 @@ from .portfolios import (
     get_portfolio_by_name,
     list_portfolios,
     insert_portfolio,
+    set_portfolio_person,
     rename_portfolio,
     delete_portfolio,
     reassign_transactions,
@@ -188,4 +189,13 @@ from .imports import (
     list_security_identities,
     transactions_between,
     update_transaction_fill,
+)
+
+from .people import (
+    list_people,
+    get_person,
+    insert_person,
+    update_person,
+    delete_person,
+    portfolio_ids_of,
 )

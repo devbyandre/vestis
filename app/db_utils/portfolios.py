@@ -10,15 +10,24 @@ def get_portfolio_by_name(name: str) -> Optional[dict]:
 
 
 def list_portfolios() -> pd.DataFrame:
-    return _read_sql("SELECT id, name FROM portfolios ORDER BY name")
+    return _read_sql("SELECT id, name, person_id FROM portfolios ORDER BY name")
 
 
-def insert_portfolio(name: str) -> int:
+def insert_portfolio(name: str, person_id: Optional[int] = None) -> int:
+    if person_id is None:
+        first = _read_sql("SELECT MIN(id) AS id FROM people")
+        person_id = int(first.iloc[0]["id"]) if not first.empty and first.iloc[0]["id"] is not None else None
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(_adapt_sql("INSERT INTO portfolios (name) VALUES (?)"), (name,))
+        cur.execute(_adapt_sql("INSERT INTO portfolios (name, person_id) VALUES (?, ?)"), (name, person_id))
         conn.commit()
     return get_portfolio_by_name(name)["id"]
+
+
+def set_portfolio_person(portfolio_id: int, person_id: int) -> None:
+    with get_conn() as conn:
+        conn.cursor().execute(_adapt_sql("UPDATE portfolios SET person_id=? WHERE id=?"), (person_id, portfolio_id))
+        conn.commit()
 
 
 def rename_portfolio(old_name: str, new_name: str) -> None:

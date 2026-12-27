@@ -33,8 +33,11 @@ class PlanUpdate(BaseModel):
 
 
 @router.get("/recurring")
-def list_plans():
-    return _df(mw.list_plans())
+def list_plans(portfolio_ids: Optional[str] = None):
+    df = mw.list_plans()
+    if portfolio_ids and not df.empty:
+        df = df[df["portfolio_id"].isin([int(x) for x in portfolio_ids.split(",") if x.strip()])]
+    return _df(df)
 
 
 @router.post("/recurring")

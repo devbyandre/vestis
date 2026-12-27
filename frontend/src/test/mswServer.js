@@ -6,7 +6,8 @@ import { setupServer } from 'msw/node'
 // for a specific case; the point of these defaults is that every Tab can
 // render its empty/loading state without the request itself failing.
 export const handlers = [
-  http.get('/api/portfolios', () => HttpResponse.json([{ id: 1, name: 'Default' }])),
+  http.get('/api/portfolios', () => HttpResponse.json([{ id: 1, name: 'Default', person_id: 1 }])),
+  http.get('/api/people', () => HttpResponse.json([{ id: 1, name: 'Me', portfolios: 1, tax_allowance: null, joint_with: null }])),
   http.post('/api/portfolios', () => HttpResponse.json({ id: 2, name: 'New' })),
   http.put('/api/portfolios/rename', () => HttpResponse.json({ ok: true })),
   http.delete('/api/portfolios', () => HttpResponse.json({ ok: true })),

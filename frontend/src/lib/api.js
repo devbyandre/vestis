@@ -12,6 +12,25 @@ api.interceptors.response.use(r => r, err => {
   return Promise.reject(err)
 })
 
+// ── Person scope ─────────────────────────────────────────────────────────────
+// When a person is selected (see lib/person.jsx), every GET that doesn't name
+// its portfolios gets that person's portfolio ids — so "All" in any tab means
+// "all of this person's portfolios". null = household view, no filter.
+let portfolioScope = null
+export const setPortfolioScope = (ids) => { portfolioScope = ids }
+export const getPortfolioScope = () => portfolioScope
+
+api.interceptors.request.use(config => {
+  if (portfolioScope && (config.method || 'get') === 'get' && !config.unscoped) {
+    const given = config.params?.portfolio_ids
+    if (given === undefined || given === null || given === '') {
+      // an empty scope must still filter: -1 matches nothing
+      config.params = { ...(config.params || {}), portfolio_ids: portfolioScope.length ? portfolioScope.join(',') : '-1' }
+    }
+  }
+  return config
+})
+
 // ── Generic helpers ──────────────────────────────────────────────────────────
 
 const get = (url, params) => api.get(url, { params }).then(r => r.data)
@@ -22,7 +41,10 @@ const del = (url, data) => api.delete(url, { data }).then(r => r.data)
 // ── Portfolios ────────────────────────────────────────────────────────────────
 export const portfolioApi = {
   list: () => get('/portfolios'),
-  create: (name) => post('/portfolios', { name }),
+  // every portfolio regardless of the selected person (switcher, routing, transfers)
+  listAll: () => api.get('/portfolios', { unscoped: true }).then(r => r.data),
+  create: (name, person_id) => post('/portfolios', { name, person_id }),
+  setPerson: (id, person_id) => put(`/portfolios/${id}/person`, { person_id }),
   rename: (old_name, new_name) => put('/portfolios/rename', { old_name, new_name }),
   delete: (name, reassign_to) => del('/portfolios', { name, reassign_to }),
 }
@@ -186,4 +208,12 @@ export const importApi = {
   remember: (body) => post('/import/remember', body),
   createSecurity: (symbol, isin) => post('/import/security', { symbol, isin }),
   templateUrl: '/api/import/template',
+}
+
+// ── People ───────────────────────────────────────────────────────────────────
+export const peopleApi = {
+  list: () => api.get('/people', { unscoped: true }).then(r => r.data),
+  create: (name, tax_allowance) => post('/people', { name, tax_allowance }),
+  update: (id, fields) => put(`/people/${id}`, fields),
+  delete: (id) => del(`/people/${id}`),
 }

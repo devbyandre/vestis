@@ -353,6 +353,7 @@ def preview(kind: str, content: bytes, filename: str = "", options: Optional[dic
         raise ImportError_(str(e))
     explicit = {str(k): int(v) for k, v in (options.get("routes") or {}).items() if v}
     overrides = {int(k): int(v) for k, v in (options.get("security_overrides") or {}).items() if v}
+    row_pf = {int(k): int(v) for k, v in (options.get("row_portfolios") or {}).items() if v}
 
     ids = db.list_security_identities()
     aliases = db.get_import_aliases(kind)
@@ -371,6 +372,8 @@ def preview(kind: str, content: bytes, filename: str = "", options: Optional[dic
             r.update(_match_security(r, ids, aliases, traded))
         rule = explicit.get(f"sec:{r.get('security_id')}") or explicit.get(normalize_isin(r.get("isin")) or "")
         r["portfolio_id"], r["route"] = (rule, "rule") if rule else (default_pf, "target")
+        if i in row_pf:   # one security can belong to several portfolios: per-row choice wins
+            r["portfolio_id"], r["route"] = row_pf[i], "manual"
         if not r.get("security_id"):
             r["status"] = "unresolved"
         elif not r["portfolio_id"]:
@@ -406,7 +409,7 @@ def preview(kind: str, content: bytes, filename: str = "", options: Optional[dic
 
     routing = {}
     for r in rows:
-        if r.get("security_id") and r.get("portfolio_id"):
+        if r.get("security_id") and r.get("portfolio_id") and r.get("route") != "manual":
             routing.setdefault(r["security_id"], {"security_id": r["security_id"], "symbol": r["symbol"],
                                                   "isin": r.get("isin"), "name": r.get("name"),
                                                   "portfolio_id": r["portfolio_id"], "route": r["route"]})

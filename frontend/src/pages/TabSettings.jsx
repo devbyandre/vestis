@@ -4,6 +4,7 @@ import { settingsApi } from '../lib/api'
 import { qk } from '../lib/queryClient'
 import toast from 'react-hot-toast'
 import { LoadingOverlay, ErrorMsg, SectionHeader, Input } from '../components/ui'
+import PeopleManager from '../components/PeopleManager'
 
 function timeZones(current) {
   let zones = []
@@ -62,8 +63,12 @@ export default function TabSettings() {
   const handleSave = () => updateMut.mutate(form)
 
   return (
-    <div className="space-y-4 max-w-2xl">
+    <div className="space-y-4 max-w-3xl">
       <SectionHeader title="Settings" subtitle="Stored in config.json. Some changes require app restart." />
+
+      <Section title="People">
+        <PeopleManager />
+      </Section>
 
       <Section title="News">
         <div className="grid grid-cols-2 gap-3">

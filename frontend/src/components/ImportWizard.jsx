@@ -85,7 +85,9 @@ function MappingEditor({ suggestion, config, setConfig }) {
   )
 }
 
-export default function ImportWizard({ portfolios, securities }) {
+// portfolios: where this person's imports can go; allPortfolios: every portfolio
+// (one broker account can hold shares that belong to someone else).
+export default function ImportWizard({ portfolios, allPortfolios = portfolios, securities }) {
   const qc = useQueryClient()
   const [kind, setKind] = useState('auto')
   const [file, setFile] = useState(null)          // { name, b64 }
@@ -94,6 +96,7 @@ export default function ImportWizard({ portfolios, securities }) {
   const [config, setConfig] = useState({ contribution_eur: 1000, order_fee: 0.99 })
   const [routes, setRoutes] = useState({})        // isin → portfolio id
   const [overrides, setOverrides] = useState({})  // row idx → security id
+  const [rowPortfolios, setRowPortfolios] = useState({})  // row idx → portfolio id
   const [positions, setPositions] = useState({})  // "pf:sid" → broker quantity
   const [suggestion, setSuggestion] = useState(null)
   const [preview, setPreview] = useState(null)
@@ -103,13 +106,14 @@ export default function ImportWizard({ portfolios, securities }) {
   const [newSec, setNewSec] = useState({ idx: null, symbol: '', isin: '' })
 
   const { data: profiles = [] } = useQuery({ queryKey: qk.importProfiles(), queryFn: importApi.profiles })
-  const pfName = useMemo(() => Object.fromEntries(portfolios.map(p => [p.id, p.name])), [portfolios])
+  const pfName = useMemo(() => Object.fromEntries(allPortfolios.map(p => [p.id, p.name])), [allPortfolios])
   const isPaste = kind === 'scalable_paste'
 
   const body = (extra = {}) => ({
     kind, filename: file?.name || '',
     ...(isPaste || (!file && text) ? { text } : { content_b64: file?.b64 }),
     options: { portfolio_id: portfolioId ? Number(portfolioId) : null, routes, security_overrides: overrides,
+               row_portfolios: rowPortfolios,
                positions, config: { ...config, profile_name: profileName || undefined }, ...extra },
   })
 
@@ -129,7 +133,7 @@ export default function ImportWizard({ portfolios, securities }) {
         + (r.profile ? ` — settings saved as “${r.profile}”` : ''))
       qc.invalidateQueries({ queryKey: qk.importProfiles() })
       ;['transactions', 'holdings', 'recurring', 'analytics', 'planning'].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
-      setPreview(null); setFile(null); setText(''); setOverrides({}); setPositions({})
+      setPreview(null); setFile(null); setText(''); setOverrides({}); setPositions({}); setRowPortfolios({})
     },
     onError: e => toast.error(e.message),
   })
@@ -187,6 +191,7 @@ export default function ImportWizard({ portfolios, securities }) {
   const rerun = (patch) => previewMut.mutate({ options: { ...body().options, ...patch } })
   const setRoute = (sid, pid) => { const r = { ...routes, [`sec:${sid}`]: pid ? Number(pid) : undefined }; setRoutes(r); rerun({ routes: r }) }
   const setOverride = (idx, sid) => { const o = { ...overrides, [idx]: Number(sid) }; setOverrides(o); rerun({ security_overrides: o }) }
+  const setRowPortfolio = (idx, pid) => { const m = { ...rowPortfolios, [idx]: Number(pid) }; setRowPortfolios(m); rerun({ row_portfolios: m }) }
 
   const rows = preview?.rows || []
   const visible = rows.filter(r => showSkipped || !['duplicate', 'unsupported'].includes(r.status))
@@ -296,7 +301,7 @@ export default function ImportWizard({ portfolios, securities }) {
                     <span className="flex-1 truncate">{r.symbol} <span className="text-gray-500">{r.name || r.isin}</span></span>
                     <span className="text-gray-500 w-20 text-right">{ROUTE_LABEL[r.route] || r.route}</span>
                     <select className="select w-40" value={r.portfolio_id || ''} onChange={e => setRoute(r.security_id, e.target.value)}>
-                      {portfolios.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      {allPortfolios.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                     </select>
                   </div>
                 ))}
@@ -380,7 +385,15 @@ export default function ImportWizard({ portfolios, securities }) {
                     <td className="pr-2 text-right font-mono">{r.quantity != null ? fmt.num(r.quantity, 6) : ''}</td>
                     <td className="pr-2 text-right font-mono">{r.price != null ? fmt.num(r.price, 4) : ''}</td>
                     <td className="pr-2 text-right font-mono">{r.fees ? fmt.num(r.fees, 2) : ''}</td>
-                    <td className="pr-2">{pfName[r.portfolio_id] || ''}</td>
+                    <td className="pr-2">
+                      {SELECTABLE.includes(r.status) || r.status === 'duplicate' ? (
+                        <select className="select w-32 text-xs" aria-label={`portfolio of row ${r.idx}`} value={r.portfolio_id || ''}
+                          title="One security can belong to several portfolios — choose per row"
+                          onChange={e => setRowPortfolio(r.idx, e.target.value)}>
+                          {allPortfolios.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                        </select>
+                      ) : (pfName[r.portfolio_id] || '')}
+                    </td>
                     <td className="text-gray-500">{[r.reason, ...(r.warnings || [])].filter(Boolean).join(' · ')}</td>
                   </tr>
                 ))}

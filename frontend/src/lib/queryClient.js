@@ -19,6 +19,8 @@ export const queryClient = new QueryClient({
 // Structured query keys — invalidate by scope
 export const qk = {
   portfolios: () => ['portfolios'],
+  portfoliosAll: () => ['portfolios-all'],
+  people: () => ['people'],
   securities: () => ['securities'],
   security: (symbol) => ['securities', symbol],
   snapshot: (ids) => ['holdings', 'snapshot', ids],

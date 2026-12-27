@@ -7,6 +7,7 @@ import { qk } from '../lib/queryClient'
 import { fmt, plotlyConfig } from '../lib/utils'
 import SavingsPlans from '../components/SavingsPlans'
 import ImportWizard from '../components/ImportWizard'
+import { usePerson } from '../lib/person'
 import { LoadingOverlay, ErrorMsg, Modal, ConfirmModal, SortableTable, SectionHeader, Input, Select, Expander, MetricCard } from '../components/ui'
 
 function PortfolioManager({ portfolios }) {
@@ -18,10 +19,15 @@ function PortfolioManager({ portfolios }) {
   const [deletePf, setDeletePf] = useState(null)
   const [reassignTo, setReassignTo] = useState('')
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: qk.portfolios() })
+  const { person } = usePerson()
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: qk.portfolios() })
+    qc.invalidateQueries({ queryKey: qk.portfoliosAll() })
+    qc.invalidateQueries({ queryKey: qk.people() })
+  }
 
   const createMut = useMutation({
-    mutationFn: (name) => portfolioApi.create(name),
+    mutationFn: (name) => portfolioApi.create(name, person?.id ?? null),
     onSuccess: () => { invalidate(); setShowAdd(false); setNewName(''); toast.success('Portfolio created') },
     onError: (e) => toast.error(e.message),
   })
@@ -202,6 +208,7 @@ export default function TabTransactions() {
   const pfIds = portfolioFilter ? [Number(portfolioFilter)] : null
 
   const { data: portfolios = [] } = useQuery({ queryKey: qk.portfolios(), queryFn: portfolioApi.list })
+  const { allPortfolios } = usePerson()
   const { data: securities = [] } = useQuery({ queryKey: qk.securities(), queryFn: securitiesApi.list })
   const { data: transactions = [], isLoading, error } = useQuery({
     queryKey: qk.transactions(pfIds),
@@ -358,7 +365,7 @@ export default function TabTransactions() {
       </Expander>
 
       <Expander title="Import from Broker">
-        <ImportWizard portfolios={portfolios} securities={securities} />
+        <ImportWizard portfolios={portfolios} allPortfolios={allPortfolios || portfolios} securities={securities} />
       </Expander>
 
       <Expander title="Savings Plans">

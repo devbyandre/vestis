@@ -4,8 +4,8 @@ import db_utils as db
 from .transactions import list_transactions
 
 
-def create_portfolio(name: str) -> int:
-    return db.insert_portfolio(name)
+def create_portfolio(name: str, person_id: int | None = None) -> int:
+    return db.insert_portfolio(name, person_id)
 
 
 def rename_portfolio(old_name: str, new_name: str):

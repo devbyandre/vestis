@@ -273,6 +273,17 @@ DDL_STATEMENTS = [
         FOREIGN KEY (security_id) REFERENCES securities(id)
     )""",
 
+    # People whose money is tracked (you, partner, children). Every portfolio
+    # belongs to one; the UI shows one person (or the household) at a time,
+    # and tax settings are per person.
+    """CREATE TABLE IF NOT EXISTS people (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        name          TEXT UNIQUE NOT NULL,
+        tax_allowance REAL,
+        joint_with    INTEGER,
+        sort_order    INTEGER DEFAULT 0
+    )""",
+
     # Saved import settings per source/broker: column mapping, target
     # portfolio, per-ISIN routing, options (see middleware/imports.py).
     """CREATE TABLE IF NOT EXISTS import_profiles (
@@ -502,6 +513,23 @@ def init_db():
                 "CREATE INDEX IF NOT EXISTS idx_transactions_external_ref ON transactions (external_ref)"))
     except Exception as exc:
         logging.warning(f"external_ref index skipped: {exc}")
+
+    # Migration: portfolios.person_id. Existing portfolios go to a default
+    # person ("Me") — the user creates the others and reassigns in the UI.
+    try:
+        with engine.begin() as conn:
+            if is_postgres:
+                conn.execute(text("ALTER TABLE portfolios ADD COLUMN IF NOT EXISTS person_id INTEGER"))
+            else:
+                cols = [r[1].lower() for r in conn.execute(text("PRAGMA table_info(portfolios)"))]
+                if "person_id" not in cols:
+                    conn.execute(text("ALTER TABLE portfolios ADD COLUMN person_id INTEGER"))
+            if not conn.execute(text("SELECT 1 FROM people LIMIT 1")).first():
+                conn.execute(text("INSERT INTO people (name, sort_order) VALUES ('Me', 0)"))
+            first = conn.execute(text("SELECT MIN(id) FROM people")).scalar()
+            conn.execute(text("UPDATE portfolios SET person_id=:p WHERE person_id IS NULL"), {"p": first})
+    except Exception as exc:
+        logging.warning(f"people / portfolios.person_id migration skipped: {exc}")
 
     # Migration: an ISIN identifies one security. Partial index, so securities
     # without an ISIN (crypto, older rows) stay allowed. If existing rows share
